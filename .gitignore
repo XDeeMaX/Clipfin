@@ -1,0 +1,25 @@
+# Builds and editor state
+/build/
+/.vs/
+/out/
+/dist/
+*.exe
+*.obj
+*.pdb
+*.user
+*.suo
+*.res
+*.ilk
+*.zip
+*.log
+.env
+.env.*
+Thumbs.db
+Desktop.ini
+
+# Recordings, partial exports and calibration data
+*.mp4
+*.partial
+*.wav
+*.mkv
+/retention/

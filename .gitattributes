@@ -1,0 +1,10 @@
+* text=auto
+*.cmd text eol=crlf
+*.cpp text eol=lf
+*.h text eol=lf
+*.hlsl text eol=lf
+*.rc text eol=crlf
+*.png binary
+*.ico binary
+asio/* -text
+nvEncodeAPI.h -text

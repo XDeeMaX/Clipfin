@@ -1,0 +1,53 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clipfin · Quick guide</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#13151a;color:#f6f7fb;font:16px/1.55 "Segoe UI",sans-serif}
+main{max-width:1100px;margin:auto;padding:4vw 5vw 64px}header{display:flex;align-items:center;gap:14px;margin-bottom:24px}
+mark{display:block;width:20px;height:20px;background:#ff8169;border-radius:50%;border:4px solid #13151a;outline:2px solid #fff}header strong{font-size:24px}
+main>header span{margin-left:auto;color:#adb2bf;font-size:14px}h1{font-size:clamp(30px,4.7vw,54px);letter-spacing:-.035em;margin:0 0 18px;line-height:1.15}
+h2{font-size:26px;margin:0 0 18px;line-height:1.2}h3{font-size:17px;margin-bottom:4px}li{padding:4px 0}p,li,td{color:#c7cbd6}
+b,strong{color:#fafaff}a{color:#91ddcb}small{color:#b7bcc7}code,kbd{font:14px/1.6 Consolas,monospace;background:#272a32;border:1px solid #3c404c;border-radius:6px;padding:3px 6px;overflow-wrap:anywhere}kbd{white-space:nowrap}
+section{padding:34px 0;border-top:1px solid #333640;break-inside:avoid}section.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,34%);gap:5%;align-items:center}
+img{border-radius:16px;width:100%;height:auto;border:1px solid #424650;display:block}figure{margin:0}figcaption{font-size:12px;text-align:center;color:#aeb5c4;margin-top:8px}
+label{display:block;text-transform:uppercase;letter-spacing:.14em;font-size:12px;color:#ff927a;font-weight:700;margin-bottom:8px}
+strong.hot{color:#ff947e}aside{padding:15px 20px;border-left:3px solid #ff8169;background:#24252b;margin:20px 0 0}table{width:100%;border-collapse:collapse;text-align:left;font-size:15px}td,th{padding:10px 14px 10px 0;border-bottom:1px solid #363943;vertical-align:top}
+@media(max-width:730px){section.grid{display:block}figure{max-width:328px;margin:24px auto 0}td{font-size:13px}main{padding:6vw}header span{display:none}}
+@media print{body{background:white;color:#16181e}p,li,td,b,strong,small,figcaption{color:#15171d}a{color:#194968}code,kbd,aside{background:#eee}section{break-inside:avoid}}
+</style><main>
+<header><mark></mark><strong>Clipfin</strong><span>Windows 11 &nbsp; / &nbsp; Quick guide</span></header>
+<h1>Record, cut and share a screen.</h1>
+<p>Run <b>Clipfin.exe</b> from a folder you want to keep. It stays by the clock, sometimes under the <b>^</b> arrow. Click its coral-dot icon or press <kbd>Ctrl + Alt + F9</kbd> to open the panel. <b>Esc</b> hides it. Right-click the icon for folders, startup and Quit.</p>
+<section class="grid"><div><label>01 / Capture</label><h2>Pick a screen and press Record</h2>
+<p>Choose the display by name or orientation. <b>Native</b> records your current Windows desktop size. Other sizes scale the entire display and add borders if the proportions change. Choose a refresh rate at least as high as your target FPS for smooth motion.</p>
+<p><kbd>Ctrl + Alt + R</kbd> starts and stops capture with your last settings. You can also click the small recording timer on the selected screen to stop. If the shortcut is unavailable, check the button for the fallback. The timer can be turned off under <b>…</b>.</p>
+<p><b>Permanent</b> saves to <code>Videos\Clipfin</code> unless you change the folder. <b>Temporary</b> uses <code>%LOCALAPPDATA%\Clipfin\Temporary</code>. The selected mode persists for the next recording.</p>
+<aside>Clipfin keeps the <strong class="hot">10 newest temporary recordings</strong>. Saving the 11th removes the oldest and its temporary exports, including split parts. Press <b>Keep</b> on each file you want to move to Permanent. A clipboard reference alone won’t preserve a file.</aside></div>
+<figure><img src="home.png" alt="Clipfin display and recording controls"><figcaption>Example with temporary mode selected</figcaption></figure></section>
+<section><label>02 / Audio</label><h2>Check the mix before recording FL Studio</h2>
+<p>Click the down arrow beside <b>System audio</b> to choose one stereo source. The switch on the right enables audio. Press <b>Test</b> and play a few seconds of your song. Both bars should move. The check stops after 20 seconds, when the panel closes or when you start recording. It saves no audio.</p>
+<ul><li>For <b>Focusrite USB ASIO</b>, pick <b>Scarlett loopback</b>. Clipfin reads a Scarlett 2i2 4th Gen’s Loopback 1 and 2 at the current 44.1 or 48 kHz rate. It leaves the buffer size and sample rate alone. Make sure Playback 1–2 is in the loopback mix in Focusrite Control 2. Turn down analogue inputs in that mix if you only want computer playback. See <a href="https://userguides.focusrite.com/hc/en-gb/articles/19640392541202-Scarlett-2i2-4th-Gen-Specifications">Scarlett channel order</a>.</li>
+<li>For <b>FL Studio ASIO</b>, choose the same playback device in both apps, or use System audio if FL Studio plays to your Windows default device. If a driver refuses a second client, try this route and test again. See <a href="https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/envsettings_audio.htm">FL Studio audio settings</a>.</li>
+<li>Playback and interface loopback may include other apps or notifications. A recording input can include a microphone. Clipfin records one source at a time. The output is stereo AAC at 192 kbps. Keep a separate lossless export from FL Studio for music mastering.</li></ul></section>
+<section class="grid"><div><label>03 / Share</label><h2>Move the actual MP4</h2>
+<p>Drag the left side of a recent clip onto a destination, or click <b>Copy</b> and paste with <kbd>Ctrl + V</kbd>. Click the clip to play it. The arrows beside Recent clips move between pages.</p>
+<p>Choose <b>Share</b> for a destination or a custom cap. Enter whole megabytes, such as <b>30</b>. If the original fits, it’s copied unchanged. Otherwise <b>Prepare &amp; copy</b> saves a separate compressed file and checks its actual size. The original stays intact. The app copies a file reference to your clipboard and leaves sending to you.</p>
+<p>Smaller copies may reduce resolution, frame rate or fine detail. If a destination doesn’t accept pasted files, drag the clip instead or use its file picker. Clipfin never signs into accounts or uploads a recording.</p></div>
+<figure><img src="share.png" alt="Destination presets and a 30 MB custom size cap"><figcaption>Choose a preset or type a different limit</figcaption></figure></section>
+<section class="grid"><div><label>04 / Cut</label><h2>Choose a section or split everything</h2>
+<p>In <b>Share</b>, set the maximum size first. Choose <b>Trim / split</b>. Drag either orange handle to preview a boundary and use <b>−</b> or <b>+</b> to adjust it by 0.1 seconds.</p>
+<p><b>Copy selection</b> makes one MP4 from the chosen interval. <b>Split into parts</b> uses the entire recording, regardless of handle position. It divides the duration into numbered MP4s, each checked against the chosen cap. Allow a little rounding at frame boundaries. You can drag or copy the parts separately.</p>
+<p>If a whole recording is too long to fit at a useful quality, the app estimates a shorter length. You can keep the first or last section, split it, or raise the limit. Cancelling an export keeps parts that already finished.</p></div>
+<figure><img src="cut.png" alt="Video preview, two draggable handles and numbered parts option"><figcaption>Preview of the moving calibration pattern</figcaption></figure></section>
+<section><label>05 / Destination settings</label><h2>Size targets are editable</h2>
+<table><tr><th>Destination</th><th>Preset</th><th>How to use it</th></tr>
+<tr><td>Custom</td><td>30 MB</td><td>Set the exact limit you see. Each MB is 1,000,000 bytes.</td></tr>
+<tr><td>Email</td><td>20 MB</td><td>Starting point only. Leave room for other attachments and mail overhead.</td></tr>
+<tr><td>Gmail</td><td>25 MB</td><td><a href="https://support.google.com/mail/answer/6584">Personal Gmail limit</a> for all attachments combined. Work limits vary.</td></tr>
+<tr><td>ChatGPT</td><td>512 MB</td><td>For <a href="https://help.openai.com/en/articles/20001708-analyze-uploaded-videos-with-video-understanding">supported video attachments</a>. Account and app support varies.</td></tr>
+<tr><td>YouTube</td><td>256 GB</td><td>Preserves an original that fits. <a href="https://support.google.com/youtube/answer/71673">12 hours maximum and verification over 15 minutes</a>. See <a href="https://support.google.com/youtube/answer/1722171">encoding guidance</a>.</td></tr>
+<tr><td>Facebook</td><td>4 GB</td><td>Target based on <a href="https://en-gb.facebook.com/business/ads-guide/update/video/facebook-facebook-reels/outcome-engagement/post">Meta’s Reels guidance</a>. For a different posting surface, enter the limit shown there.</td></tr></table>
+<p>Clipfin uses local presets. It can’t see account restrictions. Set a lower limit when the destination asks for it.</p></section>
+<section><label>06 / Your PC</label><h2>Runtime and storage</h2>
+<p>This build targets Windows 11 x64 and NVIDIA NVENC. It records H.264 SDR MP4. HDR desktops are converted to SDR. Slow source content or a busy GPU can produce repeated or skipped frames. Protected video may appear black. Switching display modes can end a recording early. Stop normally to finish the MP4.</p>
+<p>Windows startup is optional under <b>… → Start with Windows</b>. To remove Clipfin, uncheck startup, choose Quit, then remove the executable and any shortcut you created. Recordings remain in their folders. Preferences and temporary-file tracking are held in <code>HKCU\Software\Clipfin</code>.</p>
+<small>Clipfin 1.0 · GPLv3 · Screens shown with example clips and displays.</small></section></main></html>

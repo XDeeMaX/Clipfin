@@ -381,7 +381,7 @@ struct App {
     void tray(bool add=false){
         NOTIFYICONDATAW n{sizeof(n)};n.hWnd=window;n.uID=1;n.uCallbackMessage=notifyMsg;
         n.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_SHOWTIP;
-        n.hIcon=(op==recording||replay)?live:icon;
+        n.hIcon=trayIcon();
         wstring tip=L"Clipfin";
         if(op==recording)tip+=L"   •   Recording "+elapsed();
         else if(op==encoding)tip+=fmt(L"   •   Preparing %d%%",job->progress.load());
@@ -793,6 +793,7 @@ struct App {
     bool init(HINSTANCE mod){
         instance=mod;
         icon=(HICON)LoadImageW(mod,MAKEINTRESOURCEW(1),IMAGE_ICON,0,0,LR_DEFAULTSIZE|LR_SHARED);
+        replayIcon=makeReplayIcon();
         live=(HICON)LoadImageW(mod,MAKEINTRESOURCEW(2),IMAGE_ICON,0,0,LR_DEFAULTSIZE|LR_SHARED);
         WNDCLASSEXW wc{sizeof(wc)};wc.hInstance=mod;wc.hIcon=icon;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         wc.lpfnWndProc=wndproc;wc.lpszClassName=className;wc.style=CS_DROPSHADOW;
@@ -836,7 +837,7 @@ struct App {
         if(replayWorker.joinable()){replay->cancel=true;replayWorker.join();}
         if(worker.joinable()){job->cancel=true;worker.join();}
     }
-    ~App(){if(light)DestroyWindow(light);meterOff();if(reader.joinable())reader.join();if(badge)DestroyWindow(badge);if(editFont)DeleteObject(editFont);}
+    ~App(){if(replayIcon)DestroyIcon(replayIcon);if(light)DestroyWindow(light);meterOff();if(reader.joinable())reader.join();if(badge)DestroyWindow(badge);if(editFont)DeleteObject(editFont);}
 };
 }
 #ifdef CLIPFIN_PREVIEW
@@ -860,7 +861,8 @@ int WINAPI wWinMain(HINSTANCE mod,HINSTANCE,PWSTR args,int) {
         App app;
         if(app.init(mod)){
 #ifdef CLIPFIN_PREVIEW
-            previewApp(app);
+            if(wstring(args)==L"--lights-only")previewLights(app);
+            else previewApp(app);
 #else
             app.start(wstring(args)==L"--tray");
 #endif

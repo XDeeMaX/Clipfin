@@ -10,12 +10,12 @@ Requires Windows 11 x64 and an NVIDIA GPU with H.264 NVENC support and a compati
 |:---:|:---:|:---:|
 | <img src="docs/home.png" alt="Monitor picker, recording settings and recent clips" width="288"> | <img src="docs/share.png" alt="Export destination and custom megabyte limit" width="288"> | <img src="docs/cut.png" alt="Frame preview and trim handles" width="288"> |
 
-## Instant replay · local 1.1 build
+## Instant replay · local 1.1.1 build
 
 1. Pick a display, frame rate and audio source. Try **1920 × 1080 at 60 FPS** for a demanding game. Use borderless fullscreen to keep the light visible and avoid display mode switches.
 2. Choose **30 s** or **60 s**, then turn on **Instant replay**. Clipfin buffers the whole selected display and the selected audio, including anything visible or audible when switching apps. It stays active until turned off, interrupted by a display change, or closed. Replay starts off each time you launch.
 3. Press **F8** once to save the preceding action to **Temporary**. The button, tray menu and shortcut use the same buffer. Saving does not stop capture. An early press saves what is available. Once full, clips usually start within half a second of the chosen length at a decodable keyframe. Let a save finish before pressing again.
-4. The small coral dot turns amber while saving. A brief mint check confirms the file is ready. Open the panel to drag, copy, share or **Keep** the clip. Replays count toward the shared ten-clip limit. Unsaved history disappears when replay stops.
+4. A mint ring means replay is buffering. It turns amber during a save, then a brief mint check confirms the file is ready. The ring returns automatically. A solid coral dot indicates manual recording. In the tray, look for the mint ring for replay or the red stop icon for manual recording. Open the panel to drag, copy, share or **Keep** the clip. Replays count toward the shared ten-clip limit. Unsaved history disappears when replay stops.
 
 **… → Recording overlay** controls the light, optional manual recording timer, and brief save confirmation. Disable both the light and confirmation for a clear screen. The light is click-through and Clipfin requests capture exclusion before displaying it. Exclusive fullscreen can hide overlays. Change a conflicting key under **… → Save replay shortcut**. F8, F9, F10 and Ctrl + Alt + S are available. Only replay reserves this hotkey. Switch off replay before changing capture settings or starting a manual recording.
 
@@ -25,7 +25,7 @@ NVENC encodes once while replay runs. A bounded memory buffer stores compressed 
 
 ## Start recording
 
-1. Run **Clipfin.exe**. Click the coral dot in the notification area to reopen the panel. If Windows hides it, open the tray overflow beside the clock.
+1. Run **Clipfin.exe**. Click the Clipfin icon in the notification area to reopen the panel. If Windows hides it, open the tray overflow beside the clock.
 2. Choose a display, resolution and frame rate. Native uses the current desktop dimensions, including portrait orientation. Other aspect ratios add borders to preserve the full picture.
 3. Select an audio source and use **Test** to check the stereo meters. Choose **Permanent** or **Temporary**, then click **Start recording**.
 4. Stop with the shortcut, the panel, or the optional timer. Drag a recent clip, select **Copy** and paste it, or open **Share** to edit it.
@@ -72,7 +72,7 @@ Use **build.cmd test** to build the console harness. The replay test uses an off
 .\build\test.exe replay "$PWD" 60 2560 1440 120 1 8000 61425 63380
 ~~~
 
-The preview build checks the shortcut, save, overlay, retention and drag behavior in a scratch directory. On a landscape display it samples one pixel of a calibration patch via Desktop Duplication to verify overlay exclusion. It briefly toggles the test light's exclusion for a positive control. It never saves a screen image from this probe.
+To check only the indicator states and pixels without touching a live session, run the preview build with **--lights-only** from a scratch folder and check lights.log. The full preview build checks the shortcut, save, overlay, retention and drag behavior in a scratch directory. On a landscape display it samples one pixel of a calibration patch via Desktop Duplication to verify overlay exclusion. It briefly toggles the test light's exclusion for a positive control. It never saves a screen image from this probe.
 
 Run build\test.exe without arguments to enumerate attached monitors. Running the capture test overlays a test pattern briefly and records the selected screen. Run it only when that screen is safe to record. Supply an absolute writable filename stem without an extension. For example, in PowerShell from this directory, use the following commands.
 

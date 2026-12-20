@@ -10,7 +10,28 @@
     HWND light{};
     bool lightOK=false,timerOK=false,saveFeedback=true;
     float lightScale=1;
-    int lightKind=0;
+    enum LightKind { lightOff, replayRing, confirmation, savingDot, recordingDot };
+    LightKind lightKind=lightOff;
+    HICON replayIcon{};
+    static HICON makeReplayIcon(){
+        Bitmap bmp(32,32,PixelFormat32bppARGB);
+        {
+            Graphics g(&bmp);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            g.Clear(Color(0,0,0,0));
+            SolidBrush base(color(bg)),mint(color(success));
+            g.FillEllipse(&base,0,0,32,32);
+            g.FillEllipse(&mint,3,3,26,26);
+            g.FillEllipse(&base,10,10,12,12);
+        }
+        HICON out{};
+        bmp.GetHICON(&out);
+        return out;
+    }
+    HICON trayIcon()const{
+        if(replay)return replayIcon?replayIcon:icon;
+        return op==recording?live:icon;
+    }
     ULONGLONG flashStart=0,busySince=0;
     i64 lastMissed=0;
     bool flashBad=false;
@@ -23,7 +44,7 @@
     }
     void drawReplay(Draw& d,bool ready){
         bool on=bool(replay);
-        d.symbol(L"\uE72C",30,424,17,on?accent:muted);
+        d.symbol(L"\uE72C",30,424,17,on?success:muted);
         d.text(L"Instant replay",48,406,124,36,14,bright,true);
         d.box(201,407,127,34,9,card,edge);
         for(int i=0;i<2;++i){
@@ -33,7 +54,7 @@
             d.text(i?L"60 s":L"30 s",x,409,60,30,13,current?bright:muted,true,1);
             button(replay30+i,int(x),406,61,36,ready);
         }
-        d.box(344,413,40,22,11,on?accent:(over==toggleReplay?0x626873:0x454956));
+        d.box(344,413,40,22,11,on?success:(over==toggleReplay?0x626873:0x454956));
         d.dot(on?373.f:355.f,424,8,on?dark:bright);
         button(toggleReplay,338,405,50,38,(ready||on)&&!stoppingReplay);
         button(toggleReplay,20,405,172,38,(ready||on)&&!stoppingReplay);
@@ -157,8 +178,11 @@
     }
     void drawLight(HDC dc){
         Draw d(dc,lightScale);
-        if(lightKind==1||lightKind==3){
-            d.dot(5,5,3.6f,lightKind==3?0xffcf86:coral);
+        if(lightKind==replayRing){
+            d.dot(5,5,4.1f,success);
+            d.dot(5,5,2.05f,bg);
+        }else if(lightKind==recordingDot||lightKind==savingDot){
+            d.dot(5,5,3.6f,lightKind==savingDot?0xffcf86:coral);
         }else{
             const auto ink=flashBad?red:success;
             d.dot(17,16,9,ink);
@@ -167,34 +191,37 @@
             d.text(flashLabel,33,0,113,32,13,bright,true);
         }
     }
+    LightKind desiredLight()const{
+        if(!lightOK||screens.empty()||selectedIndex>=int(screens.size()))return lightOff;
+        if(flashStart&&saveFeedback)return confirmation;
+        if(replay&&replay->started&&!stoppingReplay&&overlayMode!=0)
+            return replay->replay.saving&&saveFeedback?savingDot:replayRing;
+        if(op==recording&&job&&job->started&&!stopping&&overlayMode==1)return recordingDot;
+        return lightOff;
+    }
     void syncLight(){
         if(!light)return;
         auto age=flashStart?GetTickCount64()-flashStart:9999;
         if(flashStart&&age>=1720){flashStart=0;KillTimer(window,8);tray();}
-        bool armed=replay&&replay->started&&!stoppingReplay;
-        bool manual=op==recording&&job&&job->started&&!stopping;
-        int kind=flashStart&&saveFeedback?2:
-            ((armed&&overlayMode!=0)||(manual&&overlayMode==1))?1:0;
-        if(kind==1&&armed&&replay->replay.saving&&saveFeedback)kind=3;
-        if(!lightOK||screens.empty()||selectedIndex>=int(screens.size()))kind=0;
-        if(!kind){
-            if(lightKind)ShowWindow(light,SW_HIDE);
-            lightKind=0;return;
+        auto kind=desiredLight();
+        if(kind==lightOff){
+            if(lightKind!=lightOff)ShowWindow(light,SW_HIDE);
+            lightKind=lightOff;return;
         }
         if(kind!=lightKind){
             auto r=screens[selectedIndex].rect;
             lightScale=monitorScale(MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST));
-            int w=int((kind!=2?10:146)*lightScale+.5f),h=int((kind!=2?10:32)*lightScale+.5f);
+            int w=int((kind!=confirmation?10:146)*lightScale+.5f),h=int((kind!=confirmation?10:32)*lightScale+.5f);
             int pad=int(14*lightScale);
             ShowWindow(light,SW_HIDE);
-            auto reg=kind!=2?CreateEllipticRgn(0,0,w,h):CreateRoundRectRgn(0,0,w+1,h+1,h,h);
+            auto reg=kind!=confirmation?CreateEllipticRgn(0,0,w,h):CreateRoundRectRgn(0,0,w+1,h+1,h,h);
             if(!SetWindowRgn(light,reg,FALSE))DeleteObject(reg);
             lightKind=kind;
-            SetLayeredWindowAttributes(light,0,kind!=2?202:235,LWA_ALPHA);
+            SetLayeredWindowAttributes(light,0,kind!=confirmation?202:235,LWA_ALPHA);
             SetWindowPos(light,HWND_TOPMOST,r.right-w-pad,r.top+pad,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
             InvalidateRect(light,nullptr,FALSE);UpdateWindow(light);
         }
-        if(kind==2){
+        if(kind==confirmation){
             int alpha=age<110?100+int(age)*140/110:age<1440?240:std::max(0,240-int(age-1440)*240/280);
             SetLayeredWindowAttributes(light,0,BYTE(alpha),LWA_ALPHA);
             InvalidateRect(light,nullptr,FALSE);
@@ -211,7 +238,7 @@
         for(int i=0;i<4;++i)AppendMenuW(sub,MF_STRING|(i==replayKey?MF_CHECKED:0),20+i,labels[i]);
         AppendMenuW(m,MF_POPUP,(UINT_PTR)sub,L"Save replay shortcut");
         auto overlay=CreatePopupMenu();
-        const wchar_t* styles[]={L"No recording light",L"Small light",L"Timer for manual recording, light for replay"};
+        const wchar_t* styles[]={L"No recording light",L"Coral dot for recording, mint ring for replay",L"Timer for recording, mint ring for replay"};
         for(int i=0;i<3;++i)AppendMenuW(overlay,MF_STRING|(overlayMode==i?MF_CHECKED:0),30+i,styles[i]);
         AppendMenuW(overlay,MF_SEPARATOR,0,nullptr);
         AppendMenuW(overlay,MF_STRING|(saveFeedback?MF_CHECKED:0),33,L"Brief replay confirmation");

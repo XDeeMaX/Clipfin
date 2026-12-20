@@ -14,6 +14,47 @@ void snapshot(App& a,const wchar_t* path,float scale=1){
     }
     DeleteObject(bmp);DeleteDC(mem);ReleaseDC(nullptr,dc);
 }
+// Offscreen regression checks. Safe alongside an active recording. No hotkeys,
+// live desktop capture, audio device, tray notification, or visible overlay.
+void previewLights(App& a){
+    std::ofstream log("lights.log");
+    int failures=0;
+    auto checkState=[&](bool good,const char* label){
+        log<<(good?"PASS ":"FAIL ")<<label<<std::endl;if(!good)++failures;
+    };
+    a.screens.push_back(Display{});
+    checkState(a.lightOK&&a.desiredLight()==App::lightOff&&a.trayIcon()==a.icon,"idle");
+    a.replay=std::make_unique<Job>();a.replay->started=true;
+    checkState(a.desiredLight()==App::replayRing&&a.trayIcon()==a.replayIcon&&a.replayIcon&&a.replayIcon!=a.live,"replay and tray ring");
+    a.overlayMode=0;checkState(a.desiredLight()==App::lightOff,"disabled replay overlay");
+    a.overlayMode=2;checkState(a.desiredLight()==App::replayRing,"replay in timer mode");
+    a.overlayMode=1;a.replay->replay.saving=true;
+    checkState(a.desiredLight()==App::savingDot,"saving");
+    a.replay->replay.saving=false;a.flashStart=1;
+    checkState(a.desiredLight()==App::confirmation,"confirmation");
+    a.flashStart=0;checkState(a.desiredLight()==App::replayRing,"returns to replay ring");
+    a.replay.reset();a.op=recording;a.job=std::make_unique<Job>();a.job->started=true;
+    checkState(a.desiredLight()==App::recordingDot&&a.trayIcon()==a.live,"manual dot and tray stop");
+    a.overlayMode=2;checkState(a.desiredLight()==App::lightOff,"no dot over manual timer");
+    a.overlayMode=0;checkState(a.desiredLight()==App::lightOff,"disabled recording overlay");
+    a.op=idle;a.job.reset();
+    auto display=GetDC(nullptr);auto dc=CreateCompatibleDC(display);
+    auto image=CreateCompatibleBitmap(display,80,80);auto old=SelectObject(dc,image);
+    for(float scale:{1.f,1.25f,1.5f,2.f,8.f}){
+        a.lightScale=scale;
+        for(auto kind:{App::replayRing,App::recordingDot,App::savingDot}){
+            a.lightKind=kind;a.drawLight(dc);
+            auto mid=GetPixel(dc,int(5*scale),int(5*scale));
+            auto edgePixel=GetPixel(dc,int(7.8f*scale),int(5*scale));
+            if(kind==App::replayRing)checkState(GetGValue(mid)<65&&GetGValue(edgePixel)>165&&GetRValue(edgePixel)<160,"mint ring with dark center");
+            if(kind==App::recordingDot)checkState(GetRValue(mid)>220&&GetGValue(mid)<155,"solid coral");
+            if(kind==App::savingDot)checkState(GetRValue(mid)>220&&GetGValue(mid)>180,"amber");
+        }
+    }
+    SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);ReleaseDC(nullptr,display);
+    log<<failures<<" failures"<<std::endl;
+    DestroyWindow(a.window);
+}
 void previewApp(App& a){
     namespace fs=std::filesystem;
     a.audio=true;a.preview=true;a.refreshDisplays();a.hotkey=true;a.panelKey=true;
@@ -97,10 +138,10 @@ void previewApp(App& a){
         };
         pump(1050);
         test(a.replay&&a.replay->started&&a.bound,"replay armed with global save shortcut");
-        test(a.lightKind==1&&IsWindowVisible(a.light),"light shown on active display");
+        test(a.lightKind==App::replayRing&&IsWindowVisible(a.light),"light shown on active display");
         DWORD affinity=0;
         test(GetWindowDisplayAffinity(a.light,&affinity)&&affinity==WDA_EXCLUDEFROMCAPTURE,"visible light is capture excluded");
-        if(a.lightKind==1&&a.screens.front().width>a.screens.front().height){
+        if(a.lightKind==App::replayRing&&a.screens.front().width>a.screens.front().height){
             RECT r{};GetWindowRect(a.light,&r);
             int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
             auto patch=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"",
@@ -133,9 +174,9 @@ void previewApp(App& a){
         SendMessageW(a.window,WM_HOTKEY,3,MAKELPARAM(0,VK_F8));
         for(int i=0;i<160&&!a.flashStart;i++)pump(20);
         test(a.replay&&a.replay->started&&a.tempCount>0&&a.flashStart&&!a.flashBad,"hotkey saved a registered replay without stopping");
-        test(a.lightKind==2&&GetForegroundWindow()!=a.light&&GetForegroundWindow()!=a.window,"save confirmation keeps foreground");
+        test(a.lightKind==App::confirmation&&GetForegroundWindow()!=a.light&&GetForegroundWindow()!=a.window,"save confirmation keeps foreground");
         test(GetWindowDisplayAffinity(a.light,&affinity)&&affinity==WDA_EXCLUDEFROMCAPTURE,"confirmation stays out of capture");
-        if(a.lightKind==2&&a.screens.front().width>a.screens.front().height){
+        if(a.lightKind==App::confirmation&&a.screens.front().width>a.screens.front().height){
             RECT r{};GetWindowRect(a.light,&r);
             int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
             auto patch=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"",
@@ -149,7 +190,7 @@ void previewApp(App& a){
             }catch(...){test(false,"DXGI confirmation probe");}
             DestroyWindow(patch);
         }
-        pump(1850);test(a.lightKind==1,"confirmation returns to light");
+        pump(1850);test(a.lightKind==App::replayRing,"confirmation returns to light");
         a.endReplay();
         for(int i=0;i<120&&a.replay;i++)pump(25);
         test(!a.replay&&!a.bound&&!IsWindowVisible(a.light),"stop frees hotkey and hides light");

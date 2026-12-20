@@ -35,11 +35,25 @@
     ULONGLONG flashStart=0,busySince=0;
     i64 lastMissed=0;
     bool flashBad=false;
-    wstring flashLabel;
+    wstring flashLabel,flashDetail;
+    bool saveSound=true;
+    static constexpr int toastWidth=220,toastHeight=52;
+    static constexpr ULONGLONG holdMs=2850,finishMs=3200;
+    void clearFlash(){
+        flashStart=0;KillTimer(window,8);syncLight();
+    }
+    void saveOutcome(bool ok,wstring title,wstring detail){
+        flashBad=!ok;
+        flashLabel=std::move(title);flashDetail=std::move(detail);
+        flashStart=GetTickCount64();
+        SetTimer(window,8,40,nullptr);tray();syncLight();
+        if(saveSound)clipSound::play(ok,!quitAfter&&!replayQuit);
+    }
     void readReplayPrefs(){
         seconds=readPref(L"ReplaySeconds")==L"60"?60:30;
         replayKey=std::clamp(_wtoi(readPref(L"ReplayKey").c_str()),0,3);
         overlayMode=std::clamp(_wtoi(readPref(L"Overlay",badgeOn?L"1":L"0").c_str()),0,2);
+        saveSound=readPref(L"SaveSound")!=L"0";
         saveFeedback=readPref(L"ReplayFeedback")!=L"0";
     }
     void drawReplay(Draw& d,bool ready){
@@ -94,9 +108,8 @@
         if(!replay||stoppingReplay)return;
         if(!replay->started){note(L"Replay is starting…");return;}
         if(!replay->replay.request()){note(L"Finishing the previous replay…");return;}
-        // Immediate, silent acknowledgement. Expand into a checkmark only
-        // after the writer has finalized and renamed the MP4.
-        flashStart=0;KillTimer(window,8);syncLight();
+        // Amber acknowledges the request. Confirm only after MP4 finalization.
+        clearFlash();
         note(L"Saving replay to Temporary…");
     }
     void replayToggle(){
@@ -115,7 +128,7 @@
 #ifdef CLIPFIN_PREVIEW
         s.synthetic=true;
 #endif
-        lastMissed=0;busySince=0;
+        clearFlash();lastMissed=0;busySince=0;
         replay=std::make_unique<Job>();stoppingReplay=false;
         try{
             replayWorker=std::thread([this,s]{
@@ -145,10 +158,8 @@
                 else if(pruneFailed)note(L"Saved. Close the oldest clip to allow cleanup.",true);
                 else note(fmt(L"Replay saved   ·   %d s   ·   Temporary",r.seconds));
             }else note(r.problem.empty()?L"Couldn’t save replay.":r.problem,true);
-            flashBad=!ok;
-            flashLabel=ok?fmt(L"Saved  ·  %d s",r.seconds):L"Save failed";
-            flashStart=GetTickCount64();
-            SetTimer(window,8,24,nullptr);tray();syncLight();
+            saveOutcome(ok,ok?fmt(L"Replay saved  ·  %d s",r.seconds):L"Replay failed",
+                ok?L"Temporary  ·  "+sizeText(lengthOf(r.path)):L"Open Clipfin for details");
         }
     }
     void replayFinished(){
@@ -159,11 +170,10 @@
         auto error=replay->error.empty()?replay->warning:replay->error;
         if(bound){UnregisterHotKey(window,3);bound=false;}
         replay.reset();stoppingReplay=false;
-        flashStart=0;KillTimer(window,8);syncLight();tray();invalidate();
+        syncLight();tray();invalidate();
         if(replayQuit){requestQuit();return;}
         if(!error.empty()){
-            note(error,true);flashBad=true;flashLabel=L"Replay stopped";
-            flashStart=GetTickCount64();SetTimer(window,8,24,nullptr);syncLight();
+            note(error,true);saveOutcome(false,L"Replay stopped",L"Open Clipfin for details");
         }else if(!trouble)note(L"Replay off. Unsaved buffer cleared.");
     }
     void replayTick(){
@@ -185,10 +195,13 @@
             d.dot(5,5,3.6f,lightKind==savingDot?0xffcf86:coral);
         }else{
             const auto ink=flashBad?red:success;
-            d.dot(17,16,9,ink);
-            if(flashBad)d.text(L"!",8,1,18,30,13,dark,true,1);
-            else {d.line(13,16,16,19,dark,2);d.line(16,19,21,13,dark,2);}
-            d.text(flashLabel,33,0,113,32,13,bright,true);
+            d.box(.5f,.5f,toastWidth-1.f,toastHeight-1.f,14,bg,flashBad?0x844a4a:0x346457);
+            d.dot(24,26,12,ink);
+            if(flashBad)d.text(L"!",13,13,22,26,16,dark,true,1);
+            else {d.line(18.5f,26,22.5f,30,dark,2.3f);d.line(22.5f,30,29.5f,22,dark,2.3f);}
+            d.text(flashLabel,46,5,168,22,14,ink,true);
+            d.text(flashDetail,46,25,168,20,12.5f,bright);
+
         }
     }
     LightKind desiredLight()const{
@@ -202,7 +215,7 @@
     void syncLight(){
         if(!light)return;
         auto age=flashStart?GetTickCount64()-flashStart:9999;
-        if(flashStart&&age>=1720){flashStart=0;KillTimer(window,8);tray();}
+        if(flashStart&&age>=finishMs){flashStart=0;KillTimer(window,8);tray();}
         auto kind=desiredLight();
         if(kind==lightOff){
             if(lightKind!=lightOff)ShowWindow(light,SW_HIDE);
@@ -211,10 +224,10 @@
         if(kind!=lightKind){
             auto r=screens[selectedIndex].rect;
             lightScale=monitorScale(MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST));
-            int w=int((kind!=confirmation?10:146)*lightScale+.5f),h=int((kind!=confirmation?10:32)*lightScale+.5f);
+            int w=int((kind!=confirmation?10:toastWidth)*lightScale+.5f),h=int((kind!=confirmation?10:toastHeight)*lightScale+.5f);
             int pad=int(14*lightScale);
             ShowWindow(light,SW_HIDE);
-            auto reg=kind!=confirmation?CreateEllipticRgn(0,0,w,h):CreateRoundRectRgn(0,0,w+1,h+1,h,h);
+            auto reg=kind!=confirmation?CreateEllipticRgn(0,0,w,h):CreateRoundRectRgn(0,0,w+1,h+1,int(28*lightScale),int(28*lightScale));
             if(!SetWindowRgn(light,reg,FALSE))DeleteObject(reg);
             lightKind=kind;
             SetLayeredWindowAttributes(light,0,kind!=confirmation?202:235,LWA_ALPHA);
@@ -222,7 +235,7 @@
             InvalidateRect(light,nullptr,FALSE);UpdateWindow(light);
         }
         if(kind==confirmation){
-            int alpha=age<110?100+int(age)*140/110:age<1440?240:std::max(0,240-int(age-1440)*240/280);
+            int alpha=age<110?116+int(age)*132/110:age<holdMs?248:std::max(0,248-int(age-holdMs)*248/int(finishMs-holdMs));
             SetLayeredWindowAttributes(light,0,BYTE(alpha),LWA_ALPHA);
             InvalidateRect(light,nullptr,FALSE);
         }
@@ -240,9 +253,14 @@
         auto overlay=CreatePopupMenu();
         const wchar_t* styles[]={L"No recording light",L"Coral dot for recording, mint ring for replay",L"Timer for recording, mint ring for replay"};
         for(int i=0;i<3;++i)AppendMenuW(overlay,MF_STRING|(overlayMode==i?MF_CHECKED:0),30+i,styles[i]);
-        AppendMenuW(overlay,MF_SEPARATOR,0,nullptr);
-        AppendMenuW(overlay,MF_STRING|(saveFeedback?MF_CHECKED:0),33,L"Brief replay confirmation");
+
         AppendMenuW(m,MF_POPUP,(UINT_PTR)overlay,L"Recording overlay");
+        auto feedback=CreatePopupMenu();
+        AppendMenuW(feedback,MF_STRING|(saveFeedback?MF_CHECKED:0),33,L"Show save confirmation");
+        AppendMenuW(feedback,MF_STRING|(saveSound?MF_CHECKED:0),34,L"Play save sound");
+        AppendMenuW(feedback,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(feedback,MF_STRING,35,L"Test save sound");
+        AppendMenuW(m,MF_POPUP,(UINT_PTR)feedback,L"Save feedback");
     }
     void handleReplayMenu(int id){
         if(id==10)replayToggle();
@@ -255,5 +273,7 @@
             overlayMode=id-30;writePref(L"Overlay",to_wstring(overlayMode));
             indicator();
         }
+        if(id==34){saveSound=!saveSound;writePref(L"SaveSound",saveSound?L"1":L"0");}
+        if(id==35&&!clipSound::play(true))note(L"Couldn’t play sound. Check Windows audio.",true);
         if(id==33){saveFeedback=!saveFeedback;writePref(L"ReplayFeedback",saveFeedback?L"1":L"0");syncLight();}
     }

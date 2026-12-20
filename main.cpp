@@ -1,6 +1,7 @@
 #include "common.h"
 #include "files.h"
 #include "paint.h"
+#include "feedback.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -387,9 +388,9 @@ struct App {
         else if(op==encoding)tip+=fmt(L"   •   Preparing %d%%",job->progress.load());
         if(replay){
             tip+=fmt(L"\nReplay · %d s · %s",seconds,bound?labels[replayKey]:L"Use tray");
-            if(flashStart)tip+=L"\n"+flashLabel;
         }
         else if(hotkey)tip+=L"\n"+shortcut+(op==recording?L" to stop":L" to record");
+        if(flashStart)tip+=L"\n"+flashLabel;
         wcsncpy_s(n.szTip,tip.c_str(),_TRUNCATE);
         if(Shell_NotifyIconW(add?NIM_ADD:NIM_MODIFY,&n)){
             trayAdded=true;
@@ -480,7 +481,7 @@ struct App {
         Spec s{d,w,h,fps,audio,{},inputId};meterOff();meterL=meterR=0;
         try{s.path=newName(path,d.number,fps);}catch(const wstring& err){report(err);return;}
         if(sharing)goHome();
-        notice.clear();hide();page=0;
+        clearFlash();notice.clear();hide();page=0;
         runJob(recording,[s](Job& j){capture(s,j);});
     }
     void prepare(int trim=0,bool end=false) {
@@ -506,6 +507,10 @@ struct App {
             if(!rememberTemp(result,finished==encoding?chosen.group:0))warning=L"This file couldn’t be registered for automatic cleanup. It will remain in Temporary.";
         }
         tray();indicator();EnableWindow(edit,TRUE);refreshClips(result);
+        if(finished==recording){
+            saveOutcome(successFile,successFile?L"Recording saved":L"Recording failed",
+                successFile?wstring(temporary?L"Temporary":L"Permanent")+L"  ·  "+sizeText(lengthOf(result)):L"Open Clipfin for details");
+        }
         if(quitAfter){requestQuit();return;}
         if(finished==encoding&&job->parts>0){
             auto n=job->outputs.size();bool complete=n==size_t(job->parts);

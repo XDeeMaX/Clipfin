@@ -10,14 +10,16 @@ Requires Windows 11 x64 and an NVIDIA GPU with H.264 NVENC support and a compati
 |:---:|:---:|:---:|
 | <img src="docs/home.png" alt="Monitor picker, recording settings and recent clips" width="288"> | <img src="docs/share.png" alt="Export destination and custom megabyte limit" width="288"> | <img src="docs/cut.png" alt="Frame preview and trim handles" width="288"> |
 
-## Instant replay · local 1.1.1 build
+## Instant replay · local 1.1.2 build
 
 1. Pick a display, frame rate and audio source. Try **1920 × 1080 at 60 FPS** for a demanding game. Use borderless fullscreen to keep the light visible and avoid display mode switches.
 2. Choose **30 s** or **60 s**, then turn on **Instant replay**. Clipfin buffers the whole selected display and the selected audio, including anything visible or audible when switching apps. It stays active until turned off, interrupted by a display change, or closed. Replay starts off each time you launch.
 3. Press **F8** once to save the preceding action to **Temporary**. The button, tray menu and shortcut use the same buffer. Saving does not stop capture. An early press saves what is available. Once full, clips usually start within half a second of the chosen length at a decodable keyframe. Let a save finish before pressing again.
 4. A mint ring means replay is buffering. It turns amber during a save, then a brief mint check confirms the file is ready. The ring returns automatically. A solid coral dot indicates manual recording. In the tray, look for the mint ring for replay or the red stop icon for manual recording. Open the panel to drag, copy, share or **Keep** the clip. Replays count toward the shared ten-clip limit. Unsaved history disappears when replay stops.
 
-**… → Recording overlay** controls the light, optional manual recording timer, and brief save confirmation. Disable both the light and confirmation for a clear screen. The light is click-through and Clipfin requests capture exclusion before displaying it. Exclusive fullscreen can hide overlays. Change a conflicting key under **… → Save replay shortcut**. F8, F9, F10 and Ctrl + Alt + S are available. Only replay reserves this hotkey. Switch off replay before changing capture settings or starting a manual recording.
+**… → Save feedback** lets you test or disable the sound and switch the banner independently. Two rising notes confirm a saved MP4. A falling tone signals an error. The banner lasts 3.2 seconds and shows the destination and file size, plus the duration for replays. Audio plays through Windows after a save. If you use loopback or system audio, a later overlapping replay may include the previous chime.
+
+**… → Recording overlay** controls the light and optional manual recording timer. Disable both the light and confirmation for a clear screen. The light is click-through and Clipfin requests capture exclusion before displaying it. Exclusive fullscreen can hide overlays. Change a conflicting key under **… → Save replay shortcut**. F8, F9, F10 and Ctrl + Alt + S are available. Only replay reserves this hotkey. Switch off replay before changing capture settings or starting a manual recording.
 
 NVENC encodes once while replay runs. A bounded memory buffer stores compressed H.264 and stereo PCM, and a separate thread writes MP4 and encodes AAC only on save. The packet limit is 180 MiB or 360 MiB for 30 or 60 seconds respectively. Actual usage varies. GPU surfaces, driver allocations and samples retained during a save use additional memory. Capture consumes resources while enabled and can affect a busy game. Nothing is uploaded.
 

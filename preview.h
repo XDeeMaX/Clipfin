@@ -52,12 +52,33 @@ void previewLights(App& a){
         }
     }
     SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);ReleaseDC(nullptr,display);
+    for(bool ok:{false,true}){
+        const auto& wave=clipSound::wave(ok);
+        checkState(wave.size()==18764&&!memcmp(wave.data(),"RIFF",4)&&!memcmp(wave.data()+8,"WAVE",4),"valid PCM cue");
+        std::ofstream wav(ok?"saved.wav":"failed.wav",std::ios::binary);
+        wav.write(reinterpret_cast<const char*>(wave.data()),wave.size());
+        a.lightScale=2;a.lightKind=App::confirmation;a.flashBad=!ok;
+        a.flashLabel=ok?L"Replay saved  ·  60 s":L"Replay failed";
+        a.flashDetail=ok?L"Temporary  ·  176.4 MB":L"Open Clipfin for details";
+        HDC screen=GetDC(nullptr);HDC m=CreateCompatibleDC(screen);
+        auto bitmap=CreateCompatibleBitmap(screen,2*App::toastWidth,2*App::toastHeight);
+        auto prior=SelectObject(m,bitmap);a.drawLight(m);SelectObject(m,prior);
+        {
+            Bitmap img(bitmap,nullptr);
+            CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+            img.Save(ok?L"saved.png":L"failed.png",&png);
+        }
+        DeleteObject(bitmap);DeleteDC(m);ReleaseDC(nullptr,screen);
+    }
+    checkState(clipSound::wave(true)!=clipSound::wave(false),"success and error have different cues");
+    a.flashStart=GetTickCount64();a.saveFeedback=false;
+    checkState(a.desiredLight()==App::lightOff,"banner disabled separately from sound");
     log<<failures<<" failures"<<std::endl;
     DestroyWindow(a.window);
 }
 void previewApp(App& a){
     namespace fs=std::filesystem;
-    a.audio=true;a.preview=true;a.refreshDisplays();a.hotkey=true;a.panelKey=true;
+    a.saveSound=false;a.audio=true;a.preview=true;a.refreshDisplays();a.hotkey=true;a.panelKey=true;
     std::ofstream log("preview.log");
     int failures=0;for(auto [w,h]:a.sizes)log<<"mode "<<w<<"x"<<h<<std::endl;
     auto test=[&](bool b,const char* name){log<<(b?"PASS ":"FAIL ")<<name<<std::endl;if(!b)++failures;};
@@ -190,7 +211,7 @@ void previewApp(App& a){
             }catch(...){test(false,"DXGI confirmation probe");}
             DestroyWindow(patch);
         }
-        pump(1850);test(a.lightKind==App::replayRing,"confirmation returns to light");
+        pump(int(App::finishMs)+150);test(a.lightKind==App::replayRing,"confirmation returns to light");
         a.endReplay();
         for(int i=0;i<120&&a.replay;i++)pump(25);
         test(!a.replay&&!a.bound&&!IsWindowVisible(a.light),"stop frees hotkey and hides light");

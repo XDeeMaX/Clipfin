@@ -10,6 +10,8 @@
 #include <utility>
 #include <thread>
 #include <functional>
+#include <mutex>
+#include <deque>
 
 using std::wstring;
 using std::vector;
@@ -42,8 +44,38 @@ struct Spec {
     bool audio=false;
     wstring path;
     wstring audioId;
+    int replaySeconds=0;
+#ifdef CLIPFIN_QA
+    bool synthetic=false;
+#endif
+};
+struct ReplayResult {
+    wstring path, problem;
+    int seconds=0;
+};
+struct ReplayControl {
+    // Only one snapshot at a time. The encoder never waits for MP4 output.
+    std::atomic<bool> saving{},requested{};
+    std::atomic<int> bufferedMs{};
+    std::atomic<size_t> bytes{};
+    std::mutex lock;
+    vector<ReplayResult> results;
+    bool request(){
+        if(saving.exchange(true))return false;
+        requested=true;return true;
+    }
+    void complete(ReplayResult result){
+        std::lock_guard guard(lock);
+        results.push_back(std::move(result));
+        saving=false;
+    }
+    vector<ReplayResult> take(){
+        std::lock_guard guard(lock);
+        vector<ReplayResult> out;out.swap(results);return out;
+    }
 };
 struct Job {
+    ReplayControl replay;
     std::atomic_bool cancel{}, started{};
     std::atomic<ULONGLONG> startTime{};
     std::atomic<int> progress{},left{},right{},rate{};

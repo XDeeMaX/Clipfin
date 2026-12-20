@@ -16,7 +16,7 @@ if not exist Clipfin.ico (
 )
 rc /nologo /fo build\app.res app.rc || exit /b 1
 if /i "%1"=="preview" (
- cl %opts% /MP /DCLIPFIN_PREVIEW main.cpp capture.cpp compact.cpp build\app.res /Fe:build\preview.exe /link /SUBSYSTEM:WINDOWS %libs%
+ cl %opts% /MP /DCLIPFIN_PREVIEW /DCLIPFIN_QA main.cpp capture.cpp compact.cpp build\app.res /Fe:build\preview.exe /link /SUBSYSTEM:WINDOWS %libs% d3dcompiler.lib
  exit /b
 )
 cl %opts% /MP main.cpp capture.cpp compact.cpp build\app.res /Fe:build\Clipfin.exe /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA %libs%

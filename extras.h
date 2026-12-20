@@ -81,7 +81,7 @@
             d.text(meter?L"End":L"Test",214,312,51,26,13,meter?accent:bright,true,1);
             button(testBtn,214,307,51,36);
         }else if(job&&audio&&op==recording&&job->rate>0)d.text(job->rate==44100?L"44.1k":L"48k",212,304,56,41,13,muted,true,1);
-        if(meter||(op==recording&&audio))levels(d,274,319,56);
+        if(meter||((op==recording||replay)&&audio))levels(d,274,319,56);
         else d.text(audio?L"On":L"Off",273,304,59,41,13,muted,false,2);
         d.box(344,314,40,22,11,audio?accent:(over==audioBtn?0x626873:0x454956));
         d.dot(audio?373.f:355.f,325,8,audio?dark:bright);

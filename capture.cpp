@@ -7,6 +7,10 @@
 #include <mfreadwrite.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#ifdef CLIPFIN_QA
+#include <d3dcompiler.h>
+#include "fixture.h"
+#endif
 #include "nvEncodeAPI.h"
 #include "vs.h"
 #include "ps.h"
@@ -75,6 +79,25 @@ struct Desktop {
     ComPtr<ID3D11Buffer> cb;
     struct Params {float a=1,b=0,c=0,d=1,x=0,y=0,w=0,h=0,cx=0,cy=0,cw=0,ch=0,linear=0,white=1,coverX=1,coverY=1;} params;
     RECT bounds{};
+#ifdef CLIPFIN_QA
+    // Replay integration tests use a moving GPU-rendered frame counter, never
+    // the user's desktop or their audio devices.
+    ComPtr<ID3D11PixelShader> pattern;
+    ComPtr<ID3D11RenderTargetView> offscreen;
+    int tick=0;
+    void fixture(const Spec& s){
+        check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx),L"QA GPU");
+        ComPtr<ID3DBlob> code;
+        check(D3DCompile(program,strlen(program),nullptr,nullptr,nullptr,"ps","ps_5_0",0,0,&code,nullptr),L"QA pattern");
+        check(device->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&pattern),L"QA shader");
+        D3D11_TEXTURE2D_DESC td{UINT(s.w),UINT(s.h),1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
+            D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE};
+        check(device->CreateTexture2D(&td,nullptr,&last),L"QA texture");
+        check(device->CreateShaderResourceView(last.Get(),nullptr,&image),L"QA input");
+        check(device->CreateRenderTargetView(last.Get(),nullptr,&offscreen),L"QA output");
+    }
+#endif
     bool held=false, hwCursor=false;
     HCURSOR icon{};
     POINT hotspot{};
@@ -82,32 +105,37 @@ struct Desktop {
     ~Desktop(){if(held)dup->ReleaseFrame();}
     void init(const Spec& s) {
         bounds=s.monitor.rect;
-        ComPtr<IDXGIFactory1> factory;
-        check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),L"Display list");
-        for(UINT i=0;!dup;i++){
-            ComPtr<IDXGIAdapter1> adapter;
-            if(FAILED(factory->EnumAdapters1(i,&adapter)))throw wstring(L"Display unavailable. Choose a connected monitor.");
-            for(UINT j=0;;j++){
-                ComPtr<IDXGIOutput> base;
-                if(FAILED(adapter->EnumOutputs(j,&base)))break;
-                DXGI_OUTPUT_DESC info{}; base->GetDesc(&info);
-                if(!info.AttachedToDesktop||info.DeviceName!=s.monitor.device)continue;
-                check(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx),L"Graphics device");
-                ComPtr<IDXGIOutput1> output;
-                check(base.As(&output),L"Display output");
-                ComPtr<IDXGIOutput5> out5;
-                DXGI_FORMAT formats[]={DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_B8G8R8A8_UNORM};
-                if(s.monitor.hdr && SUCCEEDED(base.As(&out5)))out5->DuplicateOutput1(device.Get(),0,2,formats,&dup);
-                if(!dup)check(output->DuplicateOutput(device.Get(),&dup),L"Can’t capture this screen. Close other recorders and retry.");
-                break;
+#ifdef CLIPFIN_QA
+        if(s.synthetic)fixture(s);else
+#endif
+        {
+            ComPtr<IDXGIFactory1> factory;
+            check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),L"Display list");
+            for(UINT i=0;!dup;i++){
+                ComPtr<IDXGIAdapter1> adapter;
+                if(FAILED(factory->EnumAdapters1(i,&adapter)))throw wstring(L"Display unavailable. Choose a connected monitor.");
+                for(UINT j=0;;j++){
+                    ComPtr<IDXGIOutput> base;
+                    if(FAILED(adapter->EnumOutputs(j,&base)))break;
+                    DXGI_OUTPUT_DESC info{}; base->GetDesc(&info);
+                    if(!info.AttachedToDesktop||info.DeviceName!=s.monitor.device)continue;
+                    check(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                        nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx),L"Graphics device");
+                    ComPtr<IDXGIOutput1> output;
+                    check(base.As(&output),L"Display output");
+                    ComPtr<IDXGIOutput5> out5;
+                    DXGI_FORMAT formats[]={DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_B8G8R8A8_UNORM};
+                    if(s.monitor.hdr && SUCCEEDED(base.As(&out5)))out5->DuplicateOutput1(device.Get(),0,2,formats,&dup);
+                    if(!dup)check(output->DuplicateOutput(device.Get(),&dup),L"Can’t capture this screen. Close other recorders and retry.");
+                    break;
+                }
             }
-        }
-        DXGI_OUTDUPL_DESC desc{}; dup->GetDesc(&desc);
-        switch(desc.Rotation){
-        case DXGI_MODE_ROTATION_ROTATE90: params={0,1,-1,0,0,1}; break;
-        case DXGI_MODE_ROTATION_ROTATE180: params={-1,0,0,-1,1,1}; break;
-        case DXGI_MODE_ROTATION_ROTATE270: params={0,-1,1,0,1,0}; break;
+            DXGI_OUTDUPL_DESC desc{}; dup->GetDesc(&desc);
+            switch(desc.Rotation){
+            case DXGI_MODE_ROTATION_ROTATE90: params={0,1,-1,0,0,1}; break;
+            case DXGI_MODE_ROTATION_ROTATE180: params={-1,0,0,-1,1,1}; break;
+            case DXGI_MODE_ROTATION_ROTATE270: params={0,-1,1,0,1,0}; break;
+            }
         }
         float aspect=float(s.w)*s.monitor.height/(float(s.h)*s.monitor.width);
         if(aspect>1.001f)params.coverX=aspect;
@@ -131,6 +159,9 @@ struct Desktop {
         ctx->RSSetViewports(1,&port);
     }
     bool acquire(UINT timeout) {
+#ifdef CLIPFIN_QA
+        if(pattern)return true;
+#endif
         if(held){dup->ReleaseFrame();held=false;}
         DXGI_OUTDUPL_FRAME_INFO fi{};
         ComPtr<IDXGIResource> r;
@@ -189,6 +220,16 @@ struct Desktop {
         DeleteDC(dc);
     }
     void draw(ID3D11RenderTargetView* target) {
+#ifdef CLIPFIN_QA
+        if(pattern){
+            float v[sizeof(Params)/4]={tick*.018f,float(tick),params.w,params.h};++tick;
+            ctx->UpdateSubresource(cb.Get(),0,nullptr,v,0,0);
+            ctx->PSSetShader(pattern.Get(),nullptr,0);
+            auto rt=offscreen.Get();
+            ctx->OMSetRenderTargets(1,&rt,nullptr);ctx->Draw(3,0);
+            ctx->PSSetShader(ps.Get(),nullptr,0);
+        }
+#endif
         params.cw=params.ch=0;
         CURSORINFO ci{sizeof(ci)};
         if(hwCursor&&GetCursorInfo(&ci)&&(ci.flags&CURSOR_SHOWING)) {
@@ -210,15 +251,22 @@ struct Desktop {
     }
 };
 
+#include "replay.h"
+
 struct Movie {
+    ReplayBuffer* rolling=nullptr;
+#ifdef CLIPFIN_QA
+    bool qaToneInBuffer=false;
+#endif
     ComPtr<IMFSinkWriter> out;
     DWORD video=0,audio=0;
-    void open(const Spec& s,const wstring& part,const vector<BYTE>& header,UINT rate,UINT hz) {
+    void open(const Spec& s,const wstring& part,const vector<BYTE>& header,UINT rate,UINT hz,bool* owned=nullptr) {
         ComPtr<IMFAttributes> attr; check(MFCreateAttributes(&attr,4),L"MP4 settings");
         attr->SetGUID(MF_TRANSCODE_CONTAINERTYPE,MFTranscodeContainerType_MPEG4);
         attr->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING,TRUE);
         ComPtr<IMFByteStream> stream;
         check(MFCreateFile(MF_ACCESSMODE_WRITE,MF_OPENMODE_FAIL_IF_EXIST,MF_FILEFLAGS_NONE,part.c_str(),&stream),L"Create recording");
+        if(owned)*owned=true;
         check(MFCreateSinkWriterFromURL(nullptr,stream.Get(),attr.Get(),&out),L"MP4 writer");
         ComPtr<IMFMediaType> v;
         check(MFCreateMediaType(&v),L"Video settings");
@@ -252,13 +300,17 @@ struct Movie {
         check(out->BeginWriting(),L"Start MP4");
     }
     void write(DWORD index, const void* data, DWORD size, i64 start, i64 end,bool key=false) {
+        if(rolling){
+            rolling->append(index==video, data, size, start, end, key);
+            return;
+        }
         ComPtr<IMFSample> sm; ComPtr<IMFMediaBuffer> b;
         check(MFCreateSample(&sm),L"Media sample");
         check(MFCreateMemoryBuffer(size,&b),L"Media buffer");
         BYTE* mem=nullptr;
         check(b->Lock(&mem,nullptr,nullptr),L"Media buffer lock");
         #if defined(CLIPFIN_QA) && !defined(TEST_AUDIO_PATH)
-        if(index==audio && audio!=video) {
+        if(index==audio && audio!=video && !qaToneInBuffer) {
             for(DWORD i=0;i<size/4;i++)((short*)mem)[2*i]=((short*)mem)[2*i+1]=short(3000*sin((start*48000/units+i)*0.0575958653));
         } else
 #endif
@@ -324,6 +376,17 @@ struct Sound {
     }
     void poll(Movie& m,i64 until,bool finish) {
         i64 goal=until*hz/units;
+#ifdef CLIPFIN_QA
+        if(!client&&!studio){
+            while(samples<goal){
+                short pcm[4800*2];
+                int n=int(std::min<i64>(goal-samples,4800));
+                for(int i=0;i<n;i++)pcm[2*i]=pcm[2*i+1]=short(3800*sin((samples+i)*.0575958653));
+                add(m,(BYTE*)pcm,n);
+            }
+            return;
+        }
+#endif
         if(studio) {
             if(studio->failed)throw wstring(L"Scarlett clock or buffer changed. Start a new recording.");
             auto r=studio->read.load();
@@ -402,19 +465,24 @@ struct Encoder {
         ok(api.nvEncOpenEncodeSessionEx(&op,&enc),L"session");
         NV_ENC_INITIALIZE_PARAMS p{NV_ENC_INITIALIZE_PARAMS_VER};
         p.encodeGUID=NV_ENC_CODEC_H264_GUID;
-        p.presetGUID=fps>60 ? NV_ENC_PRESET_P1_GUID : NV_ENC_PRESET_P3_GUID;
+        p.presetGUID=(s.replaySeconds||fps>60) ? NV_ENC_PRESET_P1_GUID : NV_ENC_PRESET_P3_GUID;
         p.tuningInfo=NV_ENC_TUNING_INFO_LOW_LATENCY;
         p.encodeWidth=p.darWidth=w; p.encodeHeight=p.darHeight=h;
         p.frameRateNum=fps; p.frameRateDen=1; p.enablePTD=1; p.enableEncodeAsync=1;
         NV_ENC_PRESET_CONFIG preset{NV_ENC_PRESET_CONFIG_VER}; preset.presetCfg.version=NV_ENC_CONFIG_VER;
         ok(api.nvEncGetEncodePresetConfigEx(enc,p.encodeGUID,p.presetGUID,p.tuningInfo,&preset),L"preset");
         auto& cfg=preset.presetCfg;
-        cfg.profileGUID=NV_ENC_H264_PROFILE_HIGH_GUID; cfg.gopLength=fps*2; cfg.frameIntervalP=1;
+        cfg.profileGUID=NV_ENC_H264_PROFILE_HIGH_GUID; cfg.gopLength=s.replaySeconds?fps/2:fps*2; cfg.frameIntervalP=1;
         auto& rc=cfg.rcParams;
         rc.rateControlMode=NV_ENC_PARAMS_RC_VBR; rc.multiPass=NV_ENC_MULTI_PASS_DISABLED;
         rate=std::clamp(UINT(w*double(h)*(fps==120?12:8)),5000000u,85000000u);
         rc.averageBitRate=rate; rc.maxBitRate=rate*2;
         rc.targetQuality=18; rc.enableLookahead=0; rc.lookaheadDepth=0;
+        if(s.replaySeconds){
+            // Single pass, no lookahead. Bound the amount of compressed video kept in RAM.
+            rate=std::clamp(UINT(w*double(h)*(fps==120?9:6)),5000000u,32000000u);
+            rc.averageBitRate=rate; rc.maxBitRate=rate*5/4; rc.targetQuality=0;
+        }
         auto& avc=cfg.encodeCodecConfig.h264Config;
         avc.idrPeriod=cfg.gopLength; avc.repeatSPSPPS=1;
         avc.chromaFormatIDC=1; avc.enableFillerDataInsertion=0;
@@ -500,17 +568,35 @@ struct Runtime {
     ~Runtime(){ MFShutdown(); CoUninitialize(); }
 };
 
+#include "replay_writer.h"
+
 void record(const Spec& s, Job& job, const wstring& part) {
     Runtime runtime(s.audioId==L"asio");
     Desktop desktop; desktop.init(s);
+    if(s.replaySeconds){
+        // Leave headroom for the foreground game under contention.
+        ComPtr<IDXGIDevice> dxgi;
+        if(SUCCEEDED(desktop.device.As(&dxgi)))dxgi->SetGPUThreadPriority(-1);
+    }
     Encoder enc; enc.init(desktop.device.Get(),s);
-    Sound sound; if(s.audio)sound.init(s.audioId,job);
-    Movie movie; movie.open(s,part,enc.header,enc.rate,sound.hz);
+    Sound sound;
+#ifdef CLIPFIN_QA
+    if(s.synthetic)sound.state=&job;else
+#endif
+    if(s.audio)sound.init(s.audioId,job);
+    Movie movie;
+    ReplayBuffer rolling(s,job.replay,enc.header,enc.rate,sound.hz);
+    if(s.replaySeconds){movie.rolling=&rolling;movie.audio=1;}
+    else movie.open(s,part,enc.header,enc.rate,sound.hz);
     Handle timer; timer.h=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS);
     if(!timer.h)timer.h=CreateWaitableTimerW(nullptr,FALSE,nullptr);
     auto freq=frequency();
     for(int i=0;i<24&&!job.cancel&&!desktop.last;i++)desktop.acquire(100);
+    if(job.cancel&&s.replaySeconds)return;
     if(!desktop.last)throw wstring(L"No picture received. Check that the display is awake.");
+#ifdef CLIPFIN_QA
+    if(!s.synthetic)
+#endif
     if(s.audio)sound.begin();
     i64 t0=qpc(); sound.origin=scaleTime(t0,freq,units);
     job.startTime=GetTickCount64(); job.started=true;
@@ -532,7 +618,8 @@ void record(const Spec& s, Job& job, const wstring& part) {
             ++frame; ++job.count;
             enc.drain(movie,false);
             if(s.audio)sound.poll(movie,frame*units/s.fps,false);
-            if(frame%s.fps==0&&!hasSpace(part,256ull*1024*1024)) {
+            if(s.replaySeconds)rolling.tick();
+            else if(frame%s.fps==0&&!hasSpace(part,256ull*1024*1024)) {
                 job.warning=L"Stopped early to leave space for saving.";break;
             }
         }while(!job.cancel);
@@ -541,6 +628,10 @@ void record(const Spec& s, Job& job, const wstring& part) {
         enc.drain(movie,true);
         if(s.audio)sound.poll(movie,frame*units/s.fps,true);
     }catch(const wstring& err){job.warning=err;}
+    if(s.replaySeconds){
+        rolling.tick(true);
+        return;
+    }
     check(movie.out->Finalize(),L"Saving recording");
     if(!enc.received)throw job.warning.empty()?wstring(L"No video frames were saved."):job.warning;
     if(s.audio&&!job.signal&&frame>s.fps*3&&job.warning.empty())job.warning=L"No audio signal detected. Play sound and check the meter or switch sources.";
@@ -549,6 +640,12 @@ void record(const Spec& s, Job& job, const wstring& part) {
 } // namespace
 
 void capture(const Spec& s,Job& job) {
+    if(s.replaySeconds){
+        try {record(s,job,{});}
+        catch(const wstring& err){job.error=err;}
+        catch(...){job.error=L"Instant replay stopped. Check available memory.";}
+        return;
+    }
     auto part=s.path+L".partial";
     bool freeName=GetFileAttributesW(part.c_str())==INVALID_FILE_ATTRIBUTES;
     try {
@@ -580,3 +677,31 @@ void checkSignal(const wstring& id,Job& job) {
     catch(...){job.error=L"Audio unavailable.";job.rate=-1;}
 }
 
+
+#ifdef CLIPFIN_PREVIEW
+// Compare just the center pixel over the fixed calibration patch. No screen
+// images are read back to CPU memory or saved by this probe.
+bool lightProbe(const Display& screen,int x,int y){
+    Spec s{screen,screen.width,screen.height};
+    Desktop d;d.init(s);
+    for(int i=0;i<15;i++){d.acquire(16);Sleep(5);}
+    if(!d.last)return false;
+    D3D11_TEXTURE2D_DESC td{};d.last->GetDesc(&td);
+    td.Width=td.Height=1;td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;
+    td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> pixel;
+    check(d.device->CreateTexture2D(&td,nullptr,&pixel),L"QA readback");
+    UINT dx=UINT(x-screen.rect.left),dy=UINT(y-screen.rect.top);
+    D3D11_BOX rect{dx,dy,0,dx+1,dy+1,1};
+    d.ctx->CopySubresourceRegion(pixel.Get(),0,0,0,0,d.last.Get(),0,&rect);
+    D3D11_MAPPED_SUBRESOURCE view{};
+    check(d.ctx->Map(pixel.Get(),0,D3D11_MAP_READ,0,&view),L"QA map");
+    auto rgba=(const unsigned short*)view.pData;
+    auto bgra=(const unsigned char*)view.pData;
+    bool white=td.Format==DXGI_FORMAT_R16G16B16A16_FLOAT?
+        rgba[0]>0x3700&&abs(int(rgba[0])-rgba[1])<30&&abs(int(rgba[1])-rgba[2])<30:
+        bgra[0]>226&&bgra[1]>226&&bgra[2]>226;
+    d.ctx->Unmap(pixel.Get(),0);
+    return white;
+}
+#endif

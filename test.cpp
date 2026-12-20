@@ -5,30 +5,7 @@
 #include <wrl/client.h>
 #pragma comment(lib,"d3dcompiler.lib")
 using Microsoft::WRL::ComPtr;
-const char* program=R"(
-cbuffer c { float t;float frame;float w;float h;}
-float4 vs(uint i : SV_VERTEXID):SV_POSITION{
-    return float4(i==1?3:-1,i==2?-3:1,0,1);
-}
-float4 ps(float4 p:SV_POSITION):SV_TARGET{
-    float2 q=p.xy/float2(w,h);
-    float3 bg=lerp(float3(.10,.13,.18),float3(.18,.36,.49),1-q.y);
-    float3 light=float3(1,.57,.35);
-    float3 cool=float3(.23,.79,.73);
-    float2 a=(q-float2(.35+.15*sin(t),.32))*float2(w/h,1);
-    bg=lerp(bg,light,saturate((.078-length(a))*600));
-    for(int i=0;i<6;i++){
-        float z = q.y - (.45+.098*i+.075*sin(q.x*5+t*1.7+i)+.05*cos(q.x*11+i+t*.6));
-        bg=lerp(bg,lerp(cool,float3(.066,.091,.14),.18*i),saturate(z*400));
-    }
-    if(q.y<.06 && q.x<.06)bg=light;
-    if(q.y>.94 && q.x>.94)bg=cool;
-    if(q.y>.88&&q.y<.93&&q.x>=.31&&q.x<.69) {
-        uint k=uint((q.x-.31)/.038);
-        bg=(((uint(frame)>>k)&1)>.5)?.85:.18;
-    }
-    return float4(bg,1);
-})";
+#include "fixture.h"
 void run(Spec s,int duration,Job& j) {
     RECT r=s.monitor.rect; int width=r.right-r.left, height=r.bottom-r.top;
     auto win=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"STATIC",L"Clipfin calibration",WS_POPUP,
@@ -75,7 +52,34 @@ int wmain(int argc,wchar_t** argv) {
     if(argc<4)return 0;
     Job j;
     try {
-        if(wstring(argv[1])==L"meter"){
+        if(wstring(argv[1])==L"replay"){
+            if(argc<9)return 2;
+            Spec s{ds.at(0),_wtoi(argv[4]),_wtoi(argv[5]),_wtoi(argv[6]),_wtoi(argv[7])!=0,argv[2]};
+            s.synthetic=true;s.replaySeconds=_wtoi(argv[3]);s.monitor.width=s.w;s.monitor.height=s.h;s.monitor.white=1;
+            std::atomic_bool done=false;
+            std::thread worker([&]{capture(s,j);done=true;});
+            int index=8,saved=0;bool failed=false;
+            auto start=GetTickCount64();
+            while(!done && GetTickCount64()-start<ULONGLONG(_wtoi(argv[argc-1]))+15000){
+                if(j.started && index<argc && GetTickCount64()-j.startTime>=ULONGLONG(_wtoi(argv[index]))){
+                    bool accepted=j.replay.request();
+                    wprintf(L"save @%d ms available=%d pool=%zu accepted=%d\n",_wtoi(argv[index]),j.replay.bufferedMs.load(),j.replay.bytes.load(),int(accepted));
+                    if(!accepted||j.replay.request())failed=true;
+                    ++index;fflush(stdout);
+                }
+                for(auto& c:j.replay.take()){
+                    wprintf(L"saved %ds %s %s\n",c.seconds,c.path.c_str(),c.problem.c_str());
+                    if(c.problem.size()||!lengthOf(c.path))failed=true;
+                    else {++saved;j.result=c.path;}
+                    fflush(stdout);
+                }
+                if(index==argc && saved==argc-8)break;
+                Sleep(5);
+            }
+            j.cancel=true;worker.join();
+            wprintf(L"frames=%lld missed=%lld saved=%d\n",j.count.load(),j.missed.load(),saved);
+            if((failed||saved!=argc-8||!j.warning.empty())&&j.error.empty())j.error=L"Replay QA failed.";
+        }else if(wstring(argv[1])==L"meter"){
             std::atomic<bool> done=false;
             std::thread m([&]{checkSignal(argv[2],j);done=true;});
             auto tick=GetTickCount64();while(!done&&GetTickCount64()-tick<(unsigned)_wtoi(argv[3]))Sleep(50);

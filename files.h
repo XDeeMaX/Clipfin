@@ -88,6 +88,7 @@ inline vector<Clip> listClips(const wstring& folder) {
             if(start!=wstring::npos)label=file.substr(start+1,fpsAt-start-1)+L" FPS";
         }
         c.title=(same?wstring(L"Today"):fmt(L"%02d/%02d",date.wMonth,date.wDay))+fmt(L"  ·  %02d:%02d:%02d",date.wHour,date.wMinute,date.wSecond);
+        if(!c.derived&&file.starts_with(L"Clipfin Replay "))c.title=fmt(L"Replay  ·  %02d:%02d:%02d",date.wHour,date.wMinute,date.wSecond);
         int part=0,total=0;
         if(c.derived&&swscanf_s(label.c_str(),L"Part%d-of-%d",&part,&total)==2) {
             c.title=fmt(L"Part %d/%d  ·  %02d:%02d",part,total,date.wHour,date.wMinute);

@@ -22,16 +22,20 @@ void previewApp(App& a){
     auto test=[&](bool b,const char* name){log<<(b?"PASS ":"FAIL ")<<name<<std::endl;if(!b)++failures;};
     a.tray(true);
     test(a.trayAdded,"notification icon accepted by Explorer");
-    test(RegisterHotKey(a.window,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'R')!=FALSE,"record shortcut available");
-    test(RegisterHotKey(a.window,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_F9)!=FALSE,"flyout shortcut available");
-    UnregisterHotKey(a.window,1);UnregisterHotKey(a.window,2);a.destroyTray();
+    a.destroyTray();
+    test(a.lightOK,"capture exclusion accepted by Windows");
     snapshot(a,L"empty.png");
-    test(a.at({80,425})==startBtn&&a.at({315,363})==tempBtn,"capture button hits");
+    test(a.at({80,473})==startBtn&&a.at({360,425})==toggleReplay&&a.at({300,420})==replay60&&a.at({315,363})==tempBtn,"capture button hits");
     a.clips={{L"",L"Today  ·  12:41:07",L"33.84 MB   ·   120 FPS",33840000,{},false,12},
              {L"",L"Today  ·  12:35:24",L"24.95 MB   ·   Custom",24949810,{},true}};
     a.temporary=true;a.tempCount=7;a.fps=120;a.audio=true;
     snapshot(a,L"home.png");snapshot(a,L"large.png",1.5f);
-    test(a.at({a.px(205),a.px(549)})==keepA&&a.at({a.px(335),a.px(540)})==shareA,"scaled clip button hits");
+    test(a.at({a.px(205),a.px(597)})==keepA&&a.at({a.px(335),a.px(588)})==shareA,"scaled clip button hits");
+    a.replay=std::make_unique<Job>();a.replay->started=true;a.replay->replay.bufferedMs=25000;
+    a.bound=true;a.replay->signal=true;a.meterL=15500;a.meterR=7200;
+    snapshot(a,L"replay.png");
+    test(a.at({80,473})==saveReplayBtn&&a.at({360,425})==toggleReplay,"replay save and stop targets");
+    a.replay.reset();a.bound=false;
     a.sharing=true;a.chosen=a.clips[0];a.dest=0;
     snapshot(a,L"share.png");a.shorter=35;snapshot(a,L"trim.png");
     a.shorter=0;a.cutting=true;
@@ -41,7 +45,7 @@ void previewApp(App& a){
     test(a.frame.width>0&&a.frame.duration>59000000,"trim frame read");
     snapshot(a,L"cut.png");a.cutting=false;
     a.inputName=L"Scarlett loopback";
-    a.sharing=false;a.selectedIndex=1;a.temporary=false;a.clips.clear();a.over=0;a.down=0;
+    a.sharing=false;a.selectedIndex=a.screens.size()>1?1:0;a.temporary=false;a.clips.clear();a.over=0;a.down=0;
     snapshot(a,L"portrait.png");
     auto qa=fs::current_path()/L"retention";
     fs::create_directories(qa);
@@ -77,6 +81,80 @@ void previewApp(App& a){
     value[0]=0;
     test(good&&DragQueryFileW((HDROP)med.hGlobal,0,value,MAX_PATH)&&value==permanentClip,"OLE drag contains real file path");
     if(good)ReleaseStgMedium(&med);
+    if(!a.screens.empty()){
+        a.fps=60;a.seconds=30;a.selectedIndex=0;a.selected=a.screens.front().key;
+        a.area=(fs::current_path()/L"local-replay").wstring();a.folder=permanent.wstring();
+        fs::create_directories(a.area);
+        auto beforeCount=listClips(a.area).size();
+        a.replayToggle();
+        auto pump=[&](int ms){
+            auto deadline=GetTickCount64()+ms;
+            while(GetTickCount64()<deadline){
+                MSG msg{};
+                while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+                Sleep(4);
+            }
+        };
+        pump(1050);
+        test(a.replay&&a.replay->started&&a.bound,"replay armed with global save shortcut");
+        test(a.lightKind==1&&IsWindowVisible(a.light),"light shown on active display");
+        DWORD affinity=0;
+        test(GetWindowDisplayAffinity(a.light,&affinity)&&affinity==WDA_EXCLUDEFROMCAPTURE,"visible light is capture excluded");
+        if(a.lightKind==1&&a.screens.front().width>a.screens.front().height){
+            RECT r{};GetWindowRect(a.light,&r);
+            int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
+            auto patch=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"",
+                WS_POPUP|SS_WHITERECT,x-10,y-10,20,20,nullptr,nullptr,a.instance,nullptr);
+            SetWindowPos(patch,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+            UpdateWindow(patch);
+            auto pdc=GetDC(patch);RECT cell{0,0,20,20};FillRect(pdc,&cell,(HBRUSH)GetStockObject(WHITE_BRUSH));ReleaseDC(patch,pdc);
+            RECT pr{};GetWindowRect(patch,&pr);
+            log<<"corner probe "<<pr.left<<","<<pr.top<<" visible="<<IsWindowVisible(patch)<<" center "<<x<<","<<y<<std::endl;
+            SetWindowPos(a.light,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+            try{
+                extern bool lightProbe(const Display&,int,int);
+                ShowWindow(a.light,SW_HIDE);UpdateWindow(patch);DwmFlush();Sleep(80);
+                test(lightProbe(a.screens.front(),x,y),"known patch alone");
+                ShowWindow(a.light,SW_SHOWNOACTIVATE);UpdateWindow(a.light);DwmFlush();Sleep(80);
+                test(lightProbe(a.screens.front(),x,y),"default affinity before changes");
+                // Positive control, then restore the production affinity.
+                SetWindowDisplayAffinity(a.light,WDA_NONE);InvalidateRect(a.light,nullptr,FALSE);UpdateWindow(a.light);DwmFlush();Sleep(100);
+                test(!lightProbe(a.screens.front(),x,y),"DXGI sees unprotected test light");
+                SetWindowDisplayAffinity(a.light,WDA_EXCLUDEFROMCAPTURE);InvalidateRect(a.light,nullptr,FALSE);UpdateWindow(a.light);DwmFlush();Sleep(100);
+                test(lightProbe(a.screens.front(),x,y),"DXGI sees only background through excluded light");
+            }catch(...){test(false,"DXGI light readback");}
+            DestroyWindow(patch);
+        }
+        a.overlayMode=0;a.syncLight();
+        test(!IsWindowVisible(a.light),"light toggle off");
+        a.overlayMode=1;a.syncLight();
+
+        test(listClips(a.area).size()==beforeCount,"no file before replay save");
+        SendMessageW(a.window,WM_HOTKEY,3,MAKELPARAM(0,VK_F8));
+        for(int i=0;i<160&&!a.flashStart;i++)pump(20);
+        test(a.replay&&a.replay->started&&a.tempCount>0&&a.flashStart&&!a.flashBad,"hotkey saved a registered replay without stopping");
+        test(a.lightKind==2&&GetForegroundWindow()!=a.light&&GetForegroundWindow()!=a.window,"save confirmation keeps foreground");
+        test(GetWindowDisplayAffinity(a.light,&affinity)&&affinity==WDA_EXCLUDEFROMCAPTURE,"confirmation stays out of capture");
+        if(a.lightKind==2&&a.screens.front().width>a.screens.front().height){
+            RECT r{};GetWindowRect(a.light,&r);
+            int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
+            auto patch=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"",
+                WS_POPUP|SS_WHITERECT,x-10,y-10,20,20,nullptr,nullptr,a.instance,nullptr);
+            ShowWindow(patch,SW_SHOWNOACTIVATE);UpdateWindow(patch);
+            SetWindowPos(a.light,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+            DwmFlush();
+            try{
+                extern bool lightProbe(const Display&,int,int);
+                test(lightProbe(a.screens.front(),x,y),"DXGI sees only background through confirmation");
+            }catch(...){test(false,"DXGI confirmation probe");}
+            DestroyWindow(patch);
+        }
+        pump(1850);test(a.lightKind==1,"confirmation returns to light");
+        a.endReplay();
+        for(int i=0;i<120&&a.replay;i++)pump(25);
+        test(!a.replay&&!a.bound&&!IsWindowVisible(a.light),"stop frees hotkey and hides light");
+        a.destroyTray();
+    }
     RegDeleteKeyW(HKEY_CURRENT_USER,temporaryList);
     RegDeleteKeyW(HKEY_CURRENT_USER,L"Software\\ClipfinQA.1.0");
     log<<failures<<" failures"<<std::endl;

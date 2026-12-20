@@ -9,11 +9,11 @@
 #pragma comment(lib,"shcore.lib")
 
 namespace {
-constexpr int W=404,H=656;
+constexpr int W=404,H=704;
 constexpr auto className=L"Clipfin.Flyout.1";
 constexpr UINT notifyMsg=WM_APP+1, showMsg=WM_APP+2, finishMsg=WM_APP+3,frameMsg=WM_APP+4;
 enum Action {none,folderBtn,settingsBtn,monA,monB,resBtn,fps60,fps120,audioBtn,startBtn,prevBtn,nextBtn,
-    playA,copyA,shareA,playB,copyB,shareB,backBtn,prepareBtn,limitBtn,keepFirst,keepLast,showFile,exitBtn,moreMon,permanentBtn,tempBtn,keepA,keepB,sourceBtn,testBtn,cutsBtn,resetBtn,inHandle,outHandle,rangeBtn,partsBtn,nudge0=70,dest0=50};
+    playA,copyA,shareA,playB,copyB,shareB,backBtn,prepareBtn,limitBtn,keepFirst,keepLast,showFile,exitBtn,moreMon,permanentBtn,tempBtn,keepA,keepB,sourceBtn,testBtn,cutsBtn,resetBtn,inHandle,outHandle,rangeBtn,partsBtn,toggleReplay,replay30,replay60,saveReplayBtn,nudge0=70,dest0=50};
 struct Hit {int id,x,y,w,h;};
 enum Operation {idle,recording,encoding,keeping};
 
@@ -43,6 +43,7 @@ struct App {
     vector<Hit> hits;
     bool preview=false;
 #include "extras.h"
+#include "replay_ui.h"
     ULONGLONG lastTrayClick=0,lastHidden=0;
 
     int px(int x)const{return int(std::round(x*scale));}
@@ -55,7 +56,7 @@ struct App {
     void refreshClips(wstring prefer={}) {
         clips=listClips(folder);
         bool failed=false;
-        auto temp=temporaryClips(area,op==idle,failed);
+        auto temp=temporaryClips(area,op==idle&&!sharing&&!busy,failed);
         pruneFailed=failed;
         vector<uint64_t> groups;
         for(auto& c:temp)if(c.group&&std::find(groups.begin(),groups.end(),c.group)==groups.end())groups.push_back(c.group);
@@ -102,7 +103,7 @@ struct App {
         return i;
     }
     void refreshDisplays() {
-        if(op==recording)return;
+        if(op==recording||replay)return;
         screens=displays();selectedIndex=0;int match=-1;
         for(int i=0;i<int(screens.size());i++){
             if(screens[i].primary)selectedIndex=i;
@@ -126,6 +127,7 @@ struct App {
         sizeKey=_wtoi(readPref(L"SizeKey").c_str());
         inputId=readPref(L"Input");inputName=readPref(L"InputLabel",L"System audio");
         audio=readPref(L"Audio",L"1")==L"1";badgeOn=readPref(L"Indicator")!=L"0";
+        readReplayPrefs();
         dest=std::clamp(_wtoi(readPref(L"Target").c_str()),0,int(std::size(choices)-1));
         refreshDisplays();refreshClips();
     }
@@ -168,7 +170,7 @@ struct App {
     }
     void drawHome(Draw& d) {
         headline(d);
-        bool ready=op==idle;
+        bool ready=op==idle&&!replay;
         d.text(L"Display",20,57,170,28,15,bright,true);
         if(screens.size()>2) {
             d.text(L"All displays  ▾",200,57,184,28,13,accent,true,2);button(moreMon,241,57,143,28,ready);
@@ -195,23 +197,27 @@ struct App {
         d.box(20,349,364,38,10,card,edge);
         for(int i=0;i<2;i++){
             int x=23+i*179;
-            bool current=i==int(temporary);
+            bool current=i==int(temporary||replay);
             if(current||over==permanentBtn+i)d.box(float(x),352,179,32,8,current?0x454955:hover);
             d.text(i?fmt(L"Temporary  ·  %d / 10",tempCount):wstring(L"Permanent"),float(x),352,179,32,14,current?bright:muted,true,1);
             button(permanentBtn+i,x,349,179,38,ready);
         }
-        d.g.TranslateTransform(0,46);shiftY=46;
+        drawReplay(d,ready);
+        d.g.TranslateTransform(0,94);shiftY=94;
         bool liveNow=op==recording;
-        uiColor mainCol=liveNow?0x39252a:(over==startBtn?0xff9783:accent);
-        if(!ready&&!liveNow)mainCol=0xa8786b;
-        d.box(20,354,364,51,12,mainCol,liveNow?coral:0);
-        if(liveNow)d.box(40,373,13,13,3,coral);
-        else {d.dot(46,379.5f,9,dark);d.dot(46,379.5f,6,mainCol);d.dot(46,379.5f,4,dark);}
-        d.text(liveNow?(stopping?L"Saving…":(job->started?L"Stop recording":L"Starting…")):L"Start recording",
-            66,354,194,51,17,liveNow?bright:dark,true);
-        if(liveNow)d.text(elapsed(),232,354,128,51,18,accent,true,2);
-        else if(hotkey)d.text(shortcut,226,354,138,51,13,0x552b25,true,2);
-        button(startBtn,20,354,364,51,(liveNow&&!stopping)||ready);
+        if(replay)drawSave(d);
+        else {
+            uiColor mainCol=liveNow?0x39252a:(over==startBtn?0xff9783:accent);
+            if(!ready&&!liveNow)mainCol=0xa8786b;
+            d.box(20,354,364,51,12,mainCol,liveNow?coral:0);
+            if(liveNow)d.box(40,373,13,13,3,coral);
+            else {d.dot(46,379.5f,9,dark);d.dot(46,379.5f,6,mainCol);d.dot(46,379.5f,4,dark);}
+            d.text(liveNow?(stopping?L"Saving…":(job->started?L"Stop recording":L"Starting…")):L"Start recording",
+                66,354,194,51,17,liveNow?bright:dark,true);
+            if(liveNow)d.text(elapsed(),232,354,128,51,18,accent,true,2);
+            else if(hotkey)d.text(shortcut,226,354,138,51,13,0x552b25,true,2);
+            button(startBtn,20,354,364,51,(liveNow&&!stopping)||ready);
+        }
         d.line(20,425,384,425,edge,1);
         d.text(L"Recent clips",20,434,155,28,15,bright,true);
         if(clips.size()>2){
@@ -230,6 +236,7 @@ struct App {
         }
         for(int i=0;i<2&&page+i<clips.size();++i)drawClip(d,i);
         if(!notice.empty())d.text(notice,14,578,376,23,12.5f,trouble?red:success,true,1);
+        else if(replay)replayFooter(d);
         else if(liveNow)d.text(L"Recording display "+to_wstring(screens[selectedIndex].number)+L"   ·   "+shortcut+L" to stop",12,578,380,23,13,accent,true,1);
         else if(pruneFailed)d.text(L"Close the oldest clip so Clipfin can remove it.",12,578,380,23,12,accent,false,1);
         else if(temporary)d.text(L"Only the 10 newest temporary recordings are kept.",12,578,380,23,12.5f,accent,false,1);
@@ -265,7 +272,7 @@ struct App {
     }
     void positionEdit(){
         if(!edit)return;
-        MoveWindow(edit,px(260),px(377),px(76),px(26),TRUE);
+        MoveWindow(edit,px(260),px(401),px(76),px(26),TRUE);
         auto font=CreateFontW(-px(16),0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,
                 CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         SendMessageW(edit,WM_SETFONT,(WPARAM)font,TRUE);
@@ -352,9 +359,9 @@ struct App {
             return;
         }
         hits.clear();shiftY=0;
-        if(cutting)drawCuts(d);
+        if(cutting){d.g.TranslateTransform(0,24);shiftY=24;drawCuts(d);}
         else if(sharing){
-            d.g.TranslateTransform(0,23);shiftY=23; drawShare(d);
+            d.g.TranslateTransform(0,47);shiftY=47; drawShare(d);
         }else drawHome(d);
         d.g.TranslateTransform(0,float(-shiftY));shiftY=0;
         if(focus)for(auto& b:hits)if(b.id==focus)d.box(b.x+1.f,b.y+1.f,b.w-2.f,b.h-2.f,8,0,success,1.5f);
@@ -364,7 +371,7 @@ struct App {
         HDC mem=CreateCompatibleDC(dc);
         auto bmp=CreateCompatibleBitmap(dc,rect.right,rect.bottom);
         auto original=SelectObject(mem,bmp);
-        draw(mem,h==badge);
+        if(h==light)drawLight(mem);else draw(mem,h==badge);
         BitBlt(dc,0,0,rect.right,rect.bottom,mem,0,0,SRCCOPY);
         SelectObject(mem,original);DeleteObject(bmp);DeleteDC(mem);
     }
@@ -374,11 +381,15 @@ struct App {
     void tray(bool add=false){
         NOTIFYICONDATAW n{sizeof(n)};n.hWnd=window;n.uID=1;n.uCallbackMessage=notifyMsg;
         n.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_SHOWTIP;
-        n.hIcon=op==recording?live:icon;
+        n.hIcon=(op==recording||replay)?live:icon;
         wstring tip=L"Clipfin";
         if(op==recording)tip+=L"   •   Recording "+elapsed();
         else if(op==encoding)tip+=fmt(L"   •   Preparing %d%%",job->progress.load());
-        if(hotkey)tip+=L"\n"+shortcut+(op==recording?L" to stop":L" to record");
+        if(replay){
+            tip+=fmt(L"\nReplay · %d s · %s",seconds,bound?labels[replayKey]:L"Use tray");
+            if(flashStart)tip+=L"\n"+flashLabel;
+        }
+        else if(hotkey)tip+=L"\n"+shortcut+(op==recording?L" to stop":L" to record");
         wcsncpy_s(n.szTip,tip.c_str(),_TRUNCATE);
         if(Shell_NotifyIconW(add?NIM_ADD:NIM_MODIFY,&n)){
             trayAdded=true;
@@ -414,7 +425,8 @@ struct App {
     void hide(){if(!busy){meterOff();ShowWindow(window,SW_HIDE);}}
     void toggle(){if(IsWindowVisible(window))hide();else show();}
     void indicator(){
-        if(op!=recording||!badgeOn||!job->started||stopping){ShowWindow(badge,SW_HIDE);return;}
+        syncLight();
+        if(op!=recording||overlayMode!=2||!timerOK||!job->started||stopping){ShowWindow(badge,SW_HIDE);return;}
         if(!IsWindowVisible(badge)){
             auto r=screens[selectedIndex].rect;
             badgeScale=monitorScale(MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST));
@@ -453,6 +465,7 @@ struct App {
     }
     void recordToggle() {
         if(busy)return;
+        if(replay){note(L"Switch off replay to start a manual recording.");return;}
         if(op==recording){stop();return;}
         if(op!=idle){show();note(L"Finish the current task before recording.",true);return;}
         refreshDisplays();
@@ -493,7 +506,7 @@ struct App {
             if(!rememberTemp(result,finished==encoding?chosen.group:0))warning=L"This file couldn’t be registered for automatic cleanup. It will remain in Temporary.";
         }
         tray();indicator();EnableWindow(edit,TRUE);refreshClips(result);
-        if(quitAfter){DestroyWindow(window);return;}
+        if(quitAfter){requestQuit();return;}
         if(finished==encoding&&job->parts>0){
             auto n=job->outputs.size();bool complete=n==size_t(job->parts);
             goHome();show();refreshClips(n?job->outputs.front():L"");
@@ -522,6 +535,7 @@ struct App {
         job.reset();invalidate();
     }
     void requestQuit(){
+        if(replay){replayQuit=true;endReplay();return;}
         if(op==idle)DestroyWindow(window);
         else{quitAfter=true;stop();}
     }
@@ -546,14 +560,15 @@ struct App {
         auto sep=[&]{AppendMenuW(m,MF_SEPARATOR,0,nullptr);};
         if(fromTray){
             add(1,L"Open Clipfin"+(panelKey?wstring(L"\tCtrl+Alt+F9"):wstring()));
-            add(2,(op==recording?L"Stop and save":L"Start recording")+(hotkey?L"\t"+shortcut:wstring()),op==recording||op==idle);sep();
+            add(2,(op==recording?L"Stop and save":L"Start recording")+(hotkey?L"\t"+shortcut:wstring()),!replay&&(op==recording||op==idle));sep();
         }
         add(3,L"Permanent recordings");add(4,L"Temporary recordings");add(5,L"Change permanent folder…",op==idle);
-        sep();add(6,L"Show recording timer",op==idle,badgeOn);
+        sep();replayMenu(m);sep();
         add(7,L"Start with Windows",true,launchAtLogin());
         add(8,L"Shortcuts and help");sep();
         add(9,op==recording?L"Save and quit":op==encoding?L"Cancel export and quit":L"Quit Clipfin");
-        switch(popup(m,197,48,fromTray)){
+        int cmd=popup(m,197,48,fromTray);
+        switch(cmd){
         case 1:show();break;
         case 2:recordToggle();break;
         case 3:openFolder(folder);break;
@@ -567,13 +582,13 @@ struct App {
             }
             break;
         }
-        case 6:badgeOn=!badgeOn;writePref(L"Indicator",badgeOn?L"1":L"0");break;
+        default:handleReplayMenu(cmd);break;
         case 7:if(!changeLogin())report(L"Couldn’t change the Windows startup setting.");break;
         case 8:report((hotkey?shortcut+L" starts or stops a recording.":wstring(L"The record hotkey is in use. Use the tray icon."))+
             (panelKey?L"\nCtrl + Alt + F9 opens or hides Clipfin.":L"")+
             L"\n\nClick a clip to play it. Drag it to attach it, or use Copy and paste with Ctrl + V. Share prepares a file locally. Upload and paste support varies by app."
             L"\n\nTemporary keeps the newest 10 temporary recordings. Older ones and their temporary copies are deleted automatically. Keep moves that file to your permanent folder."
-            L"\n\nThe timer stops recording when clicked. Choose the same playback device as your DAW or use Scarlett loopback for FL Studio. Test checks levels for 20 seconds. Windows recording inputs can include a microphone."
+            L"\n\nInstant replay keeps the selected screen and audio in memory. Save with the replay shortcut. Replays go to Temporary. Switching replay off clears unsaved footage.\n\nThe timer stops recording when clicked. Choose the same playback device as your DAW or use Scarlett loopback for FL Studio. Test checks levels for 20 seconds. Windows recording inputs can include a microphone."
             L"\n\nPermanent folder\n"+folder,false);break;
         case 9:requestQuit();break;
         }
@@ -607,7 +622,12 @@ struct App {
         }
         switch(id){
         case settingsBtn:menu(false);break;
-        case folderBtn:openFolder(temporary?area:folder);break;
+        case folderBtn:openFolder((temporary||replay)?area:folder);break;
+        case toggleReplay:replayToggle();break;
+        case replay30:case replay60:
+            if(!replay){seconds=id==replay60?60:30;writePref(L"ReplaySeconds",to_wstring(seconds));}
+            break;
+        case saveReplayBtn:saveReplay();break;
         case monA:case monB:choose(tile(id-monA));break;
         case moreMon:{
             auto m=CreatePopupMenu();
@@ -673,6 +693,11 @@ struct App {
     LRESULT proc(HWND h,UINT msg,WPARAM w,LPARAM l){
         if(msg==WM_PAINT){PAINTSTRUCT p{};auto dc=BeginPaint(h,&p);paint(h,dc);EndPaint(h,&p);return 0;}
         if(msg==WM_ERASEBKGND)return 1;
+        if(h==light){
+            if(msg==WM_NCHITTEST)return HTTRANSPARENT;
+            if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+            return DefWindowProcW(h,msg,w,l);
+        }
         if(h==badge){
             if(msg==WM_LBUTTONUP){stop();return 0;}
             if(msg==WM_SETCURSOR){SetCursor(LoadCursorW(nullptr,IDC_HAND));return 1;}
@@ -686,10 +711,12 @@ struct App {
             hide();
         }return 0;
         case WM_DISPLAYCHANGE:
+            if(replay)endReplay();
             if(op==recording)stop();else{refreshDisplays();if(IsWindowVisible(window))locate();invalidate();}return 0;
-        case WM_HOTKEY:if(w==1)recordToggle();else if(w==2)toggle();return 0;
+        case WM_HOTKEY:if(w==1)recordToggle();else if(w==2)toggle();else if(w==3)saveReplay();return 0;
         case showMsg:show();return 0;
         case finishMsg:completed();return 0;
+        case replayDone:replayFinished();return 0;
         case frameMsg:frameReady();return 0;
         case notifyMsg:
             switch(LOWORD(l)){
@@ -702,6 +729,8 @@ struct App {
             }
             return 0;
         case WM_TIMER:
+            if(w==7)replayTick();
+            if(w==8)syncLight();
             if(w==4)meterTick();
             if(w==5){KillTimer(window,5);loadFrame();}
             if(w==6&&job&&op==recording)readLevels(job.get());
@@ -739,10 +768,10 @@ struct App {
             int id=down;down=0;ReleaseCapture();if(id&&at(pt)==id)action(id);invalidate();return 0;
         }
         case WM_CLOSE:hide();return 0;
-        case WM_QUERYENDSESSION:stop();return TRUE;
+        case WM_QUERYENDSESSION:endReplay();stop();return TRUE;
         case WM_ENDSESSION:if(w)requestQuit();return 0;
         case WM_DESTROY:
-            destroyTray();UnregisterHotKey(window,1);UnregisterHotKey(window,2);PostQuitMessage(0);return 0;
+            destroyTray();UnregisterHotKey(window,3);UnregisterHotKey(window,1);UnregisterHotKey(window,2);PostQuitMessage(0);return 0;
         }
         return DefWindowProcW(h,msg,w,l);
     }
@@ -755,11 +784,11 @@ struct App {
         if(a&&a->window)return a->proc(h,msg,w,l);
         return DefWindowProcW(h,msg,w,l);
     }
-    void corners(HWND h) {
+    bool corners(HWND h) {
         DWORD darkMode=1,value=2;
         DwmSetWindowAttribute(h,20,&darkMode,sizeof(darkMode));
         DwmSetWindowAttribute(h,33,&value,sizeof(value));
-        SetWindowDisplayAffinity(h,WDA_EXCLUDEFROMCAPTURE);
+        return SetWindowDisplayAffinity(h,WDA_EXCLUDEFROMCAPTURE)!=FALSE;
     }
     bool init(HINSTANCE mod){
         instance=mod;
@@ -772,7 +801,18 @@ struct App {
         window=CreateWindowExW(ex,className,L"Clipfin",WS_POPUP|WS_CLIPCHILDREN,0,0,W,H,nullptr,nullptr,mod,this);
         if(!window)return false;
         badge=CreateWindowExW(ex|WS_EX_NOACTIVATE,className,L"Clipfin timer",WS_POPUP,0,0,108,32,nullptr,nullptr,mod,this);
-        corners(window);corners(badge);
+        corners(window);timerOK=corners(badge);
+        wc.style=0;wc.lpszClassName=L"Clipfin.ReplayLight";
+        if(RegisterClassExW(&wc)){
+            light=CreateWindowExW(ex|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT,wc.lpszClassName,
+                L"Clipfin light",WS_POPUP,0,0,10,10,nullptr,nullptr,mod,this);
+            if(light){
+                SetLayeredWindowAttributes(light,0,202,LWA_ALPHA);
+                DWORD affinity=0;
+                lightOK=SetWindowDisplayAffinity(light,WDA_EXCLUDEFROMCAPTURE)&&
+                    GetWindowDisplayAffinity(light,&affinity)&&affinity==WDA_EXCLUDEFROMCAPTURE;
+            }
+        }
         edit=CreateWindowExW(0,L"EDIT",L"30",WS_CHILD|ES_RIGHT|ES_NUMBER|ES_AUTOHSCROLL,0,0,0,0,window,(HMENU)123,mod,nullptr);
         SendMessageW(edit,EM_SETLIMITTEXT,6,0);
         return edit&&badge;
@@ -793,9 +833,10 @@ struct App {
             if(msg.message==WM_KEYDOWN&&!(msg.lParam&(1u<<30))&&key(int(msg.wParam)))continue;
             TranslateMessage(&msg);DispatchMessageW(&msg);
         }
+        if(replayWorker.joinable()){replay->cancel=true;replayWorker.join();}
         if(worker.joinable()){job->cancel=true;worker.join();}
     }
-    ~App(){meterOff();if(reader.joinable())reader.join();if(badge)DestroyWindow(badge);if(editFont)DeleteObject(editFont);}
+    ~App(){if(light)DestroyWindow(light);meterOff();if(reader.joinable())reader.join();if(badge)DestroyWindow(badge);if(editFont)DeleteObject(editFont);}
 };
 }
 #ifdef CLIPFIN_PREVIEW

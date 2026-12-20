@@ -1,0 +1,232 @@
+// Members of App. Replay uses a separate job so its saved clips remain usable
+// while capture continues. Only one display capture session runs at a time.
+    std::unique_ptr<Job> replay;
+    std::thread replayWorker;
+    static constexpr UINT replayDone=WM_APP+5;
+    int seconds=30,replayKey=0,overlayMode=1;
+    bool stoppingReplay=false,bound=false,replayQuit=false;
+    static constexpr UINT keys[]={VK_F8,VK_F9,VK_F10,'S'};
+    static constexpr const wchar_t* labels[]={L"F8",L"F9",L"F10",L"Ctrl + Alt + S"};
+    HWND light{};
+    bool lightOK=false,timerOK=false,saveFeedback=true;
+    float lightScale=1;
+    int lightKind=0;
+    ULONGLONG flashStart=0,busySince=0;
+    i64 lastMissed=0;
+    bool flashBad=false;
+    wstring flashLabel;
+    void readReplayPrefs(){
+        seconds=readPref(L"ReplaySeconds")==L"60"?60:30;
+        replayKey=std::clamp(_wtoi(readPref(L"ReplayKey").c_str()),0,3);
+        overlayMode=std::clamp(_wtoi(readPref(L"Overlay",badgeOn?L"1":L"0").c_str()),0,2);
+        saveFeedback=readPref(L"ReplayFeedback")!=L"0";
+    }
+    void drawReplay(Draw& d,bool ready){
+        bool on=bool(replay);
+        d.symbol(L"\uE72C",30,424,17,on?accent:muted);
+        d.text(L"Instant replay",48,406,124,36,14,bright,true);
+        d.box(201,407,127,34,9,card,edge);
+        for(int i=0;i<2;++i){
+            float x=204.f+i*61;
+            bool current=seconds==(i?60:30);
+            if(current||(over==replay30+i&&ready))d.box(x,410,60,28,7,current?0x454955:hover);
+            d.text(i?L"60 s":L"30 s",x,409,60,30,13,current?bright:muted,true,1);
+            button(replay30+i,int(x),406,61,36,ready);
+        }
+        d.box(344,413,40,22,11,on?accent:(over==toggleReplay?0x626873:0x454956));
+        d.dot(on?373.f:355.f,424,8,on?dark:bright);
+        button(toggleReplay,338,405,50,38,(ready||on)&&!stoppingReplay);
+        button(toggleReplay,20,405,172,38,(ready||on)&&!stoppingReplay);
+    }
+    void drawSave(Draw& d){
+        auto& r=replay->replay;
+        bool warm=replay->started&&r.bufferedMs>0;
+        bool enabled=warm&&!stoppingReplay&&!r.saving;
+        auto col=enabled?(over==saveReplayBtn?0xff9783:accent):0xac7569;
+        d.box(20,354,364,51,12,col);
+        d.symbol(L"\uE74E",46,379,19,dark);
+        wstring title=stoppingReplay?L"Stopping replay…":!warm?L"Starting replay…":r.saving?L"Saving replay…":L"Save replay";
+        d.text(title,66,354,182,51,17,dark,true);
+        if(bound)d.text(labels[replayKey],247,354,117,51,14,0x552b25,true,2);
+        button(saveReplayBtn,20,354,364,51,enabled);
+    }
+    void replayFooter(Draw& d){
+        auto n=std::min(seconds,(replay->replay.bufferedMs.load()+500)/1000);
+        bool silent=audio&&!replay->signal&&n>4;
+        if(bound&&busySince&&GetTickCount64()-busySince<ULONGLONG(seconds)*1000){
+            d.text(fmt(L"Skipped frames   ·   Try %s",fps==120?L"60 FPS":L"a lower resolution"),12,578,380,23,12.5f,accent,true,1);
+            return;
+        }
+        auto status=fmt(L"%d / %d s   ·   Temporary   ·   %s",n,seconds,
+            !bound?L"Shortcut unavailable":silent?L"No audio signal":L"Newest 10 kept");
+        d.text(status,12,578,380,23,12.5f,silent||!bound?accent:muted,true,1);
+    }
+    void setShortcut(int i){
+        if(bound){UnregisterHotKey(window,3);bound=false;}
+        replayKey=i;
+        if(replay&&!stoppingReplay){
+            bound=RegisterHotKey(window,3,MOD_NOREPEAT|(i==3?MOD_CONTROL|MOD_ALT:0),keys[i])!=FALSE;
+            if(!bound)note(L"Key in use. Choose a different replay shortcut.",true);
+        }
+    }
+    void saveReplay(){
+        if(!replay||stoppingReplay)return;
+        if(!replay->started){note(L"Replay is starting…");return;}
+        if(!replay->replay.request()){note(L"Finishing the previous replay…");return;}
+        // Immediate, silent acknowledgement. Expand into a checkmark only
+        // after the writer has finalized and renamed the MP4.
+        flashStart=0;KillTimer(window,8);syncLight();
+        note(L"Saving replay to Temporary…");
+    }
+    void replayToggle(){
+        if(replay){endReplay();return;}
+        if(op!=idle||busy||sharing)return;
+        refreshDisplays();
+        if(screens.empty()||sizes.empty()||selected!=screens[selectedIndex].key){
+            show();note(L"Select a connected display first.",true);return;
+        }
+        if(!ensureFolder(area)||!tempArea(area)){
+            show();note(L"Temporary storage is unavailable.",true);return;
+        }
+        meterOff();meterL=meterR=0;
+        auto [w,h]=sizes[sizeIndex()];
+        Spec s{screens[selectedIndex],w,h,fps,audio,area,inputId,seconds};
+#ifdef CLIPFIN_PREVIEW
+        s.synthetic=true;
+#endif
+        lastMissed=0;busySince=0;
+        replay=std::make_unique<Job>();stoppingReplay=false;
+        try{
+            replayWorker=std::thread([this,s]{
+                capture(s,*replay);
+                PostMessageW(window,replayDone,0,0);
+            });
+        }catch(...){replay.reset();show();note(L"Couldn’t start replay.",true);return;}
+        note(L"");setShortcut(replayKey);
+        if(!lightOK&&overlayMode)note(L"Light hidden. Windows couldn’t exclude it.",true);
+        SetTimer(window,7,150,nullptr);tray();invalidate();
+    }
+    void endReplay(){
+        if(!replay||stoppingReplay)return;
+        stoppingReplay=true;
+        setShortcut(replayKey);
+        replay->cancel=true;
+        syncLight();tray();invalidate();
+    }
+    void flushReplays(){
+        if(!replay)return;
+        for(auto& r:replay->replay.take()){
+            bool ok=!r.path.empty()&&lengthOf(r.path);
+            bool managed=ok&&rememberTemp(r.path);
+            if(ok){
+                page=0;refreshClips(r.path);
+                if(!managed)note(L"Replay saved. Couldn’t register for cleanup.",true);
+                else if(pruneFailed)note(L"Saved. Close the oldest clip to allow cleanup.",true);
+                else note(fmt(L"Replay saved   ·   %d s   ·   Temporary",r.seconds));
+            }else note(r.problem.empty()?L"Couldn’t save replay.":r.problem,true);
+            flashBad=!ok;
+            flashLabel=ok?fmt(L"Saved  ·  %d s",r.seconds):L"Save failed";
+            flashStart=GetTickCount64();
+            SetTimer(window,8,24,nullptr);tray();syncLight();
+        }
+    }
+    void replayFinished(){
+        if(!replay)return;
+        if(replayWorker.joinable())replayWorker.join();
+        KillTimer(window,7);
+        flushReplays();
+        auto error=replay->error.empty()?replay->warning:replay->error;
+        if(bound){UnregisterHotKey(window,3);bound=false;}
+        replay.reset();stoppingReplay=false;
+        flashStart=0;KillTimer(window,8);syncLight();tray();invalidate();
+        if(replayQuit){requestQuit();return;}
+        if(!error.empty()){
+            note(error,true);flashBad=true;flashLabel=L"Replay stopped";
+            flashStart=GetTickCount64();SetTimer(window,8,24,nullptr);syncLight();
+        }else if(!trouble)note(L"Replay off. Unsaved buffer cleared.");
+    }
+    void replayTick(){
+        if(!replay)return;
+        auto skipped=replay->missed.load();
+        if(lastMissed!=skipped){busySince=GetTickCount64();lastMissed=skipped;}
+        flushReplays();syncLight();
+        if(IsWindowVisible(window)&&!sharing){
+            if(audio)readLevels(replay.get());
+            else invalidate();
+        }
+    }
+    void drawLight(HDC dc){
+        Draw d(dc,lightScale);
+        if(lightKind==1||lightKind==3){
+            d.dot(5,5,3.6f,lightKind==3?0xffcf86:coral);
+        }else{
+            const auto ink=flashBad?red:success;
+            d.dot(17,16,9,ink);
+            if(flashBad)d.text(L"!",8,1,18,30,13,dark,true,1);
+            else {d.line(13,16,16,19,dark,2);d.line(16,19,21,13,dark,2);}
+            d.text(flashLabel,33,0,113,32,13,bright,true);
+        }
+    }
+    void syncLight(){
+        if(!light)return;
+        auto age=flashStart?GetTickCount64()-flashStart:9999;
+        if(flashStart&&age>=1720){flashStart=0;KillTimer(window,8);tray();}
+        bool armed=replay&&replay->started&&!stoppingReplay;
+        bool manual=op==recording&&job&&job->started&&!stopping;
+        int kind=flashStart&&saveFeedback?2:
+            ((armed&&overlayMode!=0)||(manual&&overlayMode==1))?1:0;
+        if(kind==1&&armed&&replay->replay.saving&&saveFeedback)kind=3;
+        if(!lightOK||screens.empty()||selectedIndex>=int(screens.size()))kind=0;
+        if(!kind){
+            if(lightKind)ShowWindow(light,SW_HIDE);
+            lightKind=0;return;
+        }
+        if(kind!=lightKind){
+            auto r=screens[selectedIndex].rect;
+            lightScale=monitorScale(MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST));
+            int w=int((kind!=2?10:146)*lightScale+.5f),h=int((kind!=2?10:32)*lightScale+.5f);
+            int pad=int(14*lightScale);
+            ShowWindow(light,SW_HIDE);
+            auto reg=kind!=2?CreateEllipticRgn(0,0,w,h):CreateRoundRectRgn(0,0,w+1,h+1,h,h);
+            if(!SetWindowRgn(light,reg,FALSE))DeleteObject(reg);
+            lightKind=kind;
+            SetLayeredWindowAttributes(light,0,kind!=2?202:235,LWA_ALPHA);
+            SetWindowPos(light,HWND_TOPMOST,r.right-w-pad,r.top+pad,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+            InvalidateRect(light,nullptr,FALSE);UpdateWindow(light);
+        }
+        if(kind==2){
+            int alpha=age<110?100+int(age)*140/110:age<1440?240:std::max(0,240-int(age-1440)*240/280);
+            SetLayeredWindowAttributes(light,0,BYTE(alpha),LWA_ALPHA);
+            InvalidateRect(light,nullptr,FALSE);
+        }
+    }
+
+    void replayMenu(HMENU m){
+        auto item=[&](int id,wstring name,bool active,bool checked=false){
+            AppendMenuW(m,MF_STRING|(active?0:MF_GRAYED)|(checked?MF_CHECKED:0),id,name.c_str());
+        };
+        item(10,L"Instant replay",replay?!stoppingReplay:op==idle&&!sharing,bool(replay));
+        if(replay)item(11,wstring(L"Save replay")+(bound?wstring(L"\t")+labels[replayKey]:L""),!stoppingReplay);
+        auto sub=CreatePopupMenu();
+        for(int i=0;i<4;++i)AppendMenuW(sub,MF_STRING|(i==replayKey?MF_CHECKED:0),20+i,labels[i]);
+        AppendMenuW(m,MF_POPUP,(UINT_PTR)sub,L"Save replay shortcut");
+        auto overlay=CreatePopupMenu();
+        const wchar_t* styles[]={L"No recording light",L"Small light",L"Timer for manual recording, light for replay"};
+        for(int i=0;i<3;++i)AppendMenuW(overlay,MF_STRING|(overlayMode==i?MF_CHECKED:0),30+i,styles[i]);
+        AppendMenuW(overlay,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(overlay,MF_STRING|(saveFeedback?MF_CHECKED:0),33,L"Brief replay confirmation");
+        AppendMenuW(m,MF_POPUP,(UINT_PTR)overlay,L"Recording overlay");
+    }
+    void handleReplayMenu(int id){
+        if(id==10)replayToggle();
+        if(id==11)saveReplay();
+        if(id>=20&&id<24){
+            note(L"");setShortcut(id-20);writePref(L"ReplayKey",to_wstring(replayKey));
+            tray();invalidate();
+        }
+        if(id>=30&&id<=32){
+            overlayMode=id-30;writePref(L"Overlay",to_wstring(overlayMode));
+            indicator();
+        }
+        if(id==33){saveFeedback=!saveFeedback;writePref(L"ReplayFeedback",saveFeedback?L"1":L"0");syncLight();}
+    }

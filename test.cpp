@@ -55,7 +55,10 @@ int wmain(int argc,wchar_t** argv) {
         if(wstring(argv[1])==L"replay"){
             if(argc<9)return 2;
             Spec s{ds.at(0),_wtoi(argv[4]),_wtoi(argv[5]),_wtoi(argv[6]),_wtoi(argv[7])!=0,argv[2]};
-            s.synthetic=true;s.replaySeconds=_wtoi(argv[3]);s.monitor.width=s.w;s.monitor.height=s.h;s.monitor.white=1;
+            s.synthetic=true;
+            // 2 = stereo playback, 3 = stereo + mic. All audio is generated.
+            s.gameMix=_wtoi(argv[7])>=2;j.micWanted=_wtoi(argv[7])==3;
+            s.replaySeconds=_wtoi(argv[3]);s.monitor.width=s.w;s.monitor.height=s.h;s.monitor.white=1;
             std::atomic_bool done=false;
             std::thread worker([&]{capture(s,j);done=true;});
             int index=8,saved=0;bool failed=false;

@@ -1,33 +1,11 @@
-// Runs on the capture thread. MP4 construction, AAC and disk I/O run on a
-// separate thread. A second request cannot queue an unbounded number of clips.
-void ReplayBuffer::tick(bool final){
-    control.bytes=used;
-    control.bufferedMs=video.empty()?0:int((video.back()->end-video.front()->start)/10000);
-    if(!control.requested.load())return;
-    if(video.empty()&&!final)return;
-    if(!control.requested.exchange(false))return;
-    if(video.empty()){
-        control.complete({{},L"Replay was still starting."});return;
-    }
-    try{
-        if(writer.joinable())writer.join();
-        ReplaySnapshot snap;
-        snap.video.assign(video.begin(),video.end());
-        snap.audio.assign(audio.begin(),audio.end());
-        snap.bytes=used;
-        writer=std::thread([this,clip=std::move(snap)]() mutable {
-            SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-            ReplayResult result;
-            try {save(clip,result);}
-            catch(const wstring& message){result.problem=message;}
-            catch(...){result.problem=L"Couldn’t write replay. Check memory and free space.";}
-            clip={};
-            control.complete(std::move(result));
-        });
-    }catch(...){control.complete({{},L"Couldn’t start the replay writer."});}
-}
-
-void ReplayBuffer::save(ReplaySnapshot& clip,ReplayResult& result){
+// Runs on a lower-priority worker. The snapshot owns all data it needs.
+void writeReplay(const ReplaySnapshot& clip,ReplayResult& result){
+    auto& settings=clip.settings;
+    auto& header=clip.header;
+    UINT rate=clip.rate,hz=clip.hz;
+#ifdef CLIPFIN_QA
+    if(settings.synthetic&&settings.writerDelay)Sleep(settings.writerDelay);
+#endif
     Runtime runtime;
     SYSTEMTIME t{};GetLocalTime(&t);
     auto path=uniquePath(settings.path+fmt(L"\\Clipfin Replay %04d-%02d-%02d %02d%02d%02d-%03d D%d %dfps",
@@ -72,6 +50,7 @@ void ReplayBuffer::save(ReplaySnapshot& clip,ReplayResult& result){
         }
         if(!MoveFileW(part.c_str(),path.c_str()))throw wstring(L"Couldn’t finish the replay file.");
         owned=false;
+        if(!lengthOf(path))throw wstring(L"Replay file is empty or unavailable.");
         result.path=std::move(path);
         result.seconds=std::max(1,int((end-start+units/2)/units));
     }catch(...){if(owned)DeleteFileW(part.c_str());throw;}

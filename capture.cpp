@@ -17,6 +17,7 @@
 
 using Microsoft::WRL::ComPtr;
 #include "sound.h"
+#include "game_window.h"
 vector<Display> displays() {
     vector<Display> ds;
     UINT n=0,m=0;
@@ -98,6 +99,8 @@ struct Desktop {
         check(device->CreateRenderTargetView(last.Get(),nullptr,&offscreen),L"QA output");
     }
 #endif
+    std::unique_ptr<gameWindow::Source> game;
+    float targetAspect{};
     bool held=false, hwCursor=false;
     HCURSOR icon{};
     POINT hotspot{};
@@ -105,10 +108,26 @@ struct Desktop {
     ~Desktop(){if(held)dup->ReleaseFrame();}
     void init(const Spec& s) {
         bounds=s.monitor.rect;
+        targetAspect=float(s.w)/s.h;
 #ifdef CLIPFIN_QA
         if(s.synthetic)fixture(s);else
 #endif
-        {
+        if(s.game||s.gameMix){
+            // Window capture and duplication are mutually exclusive, including on error.
+            ComPtr<IDXGIFactory1> factory;
+            check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),L"Graphics adapter");
+            for(UINT i=0;!device;i++){
+                ComPtr<IDXGIAdapter1> adapter;
+                if(FAILED(factory->EnumAdapters1(i,&adapter)))throw wstring(L"No NVIDIA graphics device.");
+                DXGI_ADAPTER_DESC1 desc{};
+                if(FAILED(adapter->GetDesc1(&desc))||desc.VendorId!=0x10de)continue;
+                check(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                        nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx),L"Game graphics device");
+            }
+            game=std::make_unique<gameWindow::Source>();
+            game->open(s,device.Get());
+            params.linear=s.monitor.hdr?1.f:0.f;
+        }else{
             ComPtr<IDXGIFactory1> factory;
             check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),L"Display list");
             for(UINT i=0;!dup;i++){
@@ -162,6 +181,16 @@ struct Desktop {
 #ifdef CLIPFIN_QA
         if(pattern)return true;
 #endif
+        if(game){
+            if(!game->next(device.Get(),ctx.Get(),last,image)){
+                if(!last&&timeout)Sleep(std::min(timeout,20u));
+                return false;
+            }
+            params.w=float(game->size.Width);params.h=float(game->size.Height);
+            const float aspect=targetAspect*params.h/params.w;
+            params.coverX=std::max(1.f,aspect);params.coverY=std::max(1.f,1.f/aspect);
+            return true;
+        }
         if(held){dup->ReleaseFrame();held=false;}
         DXGI_OUTDUPL_FRAME_INFO fi{};
         ComPtr<IDXGIResource> r;
@@ -251,10 +280,10 @@ struct Desktop {
     }
 };
 
-#include "replay.h"
+
 
 struct Movie {
-    ReplayBuffer* rolling=nullptr;
+    ReplayControl* rolling=nullptr;
 #ifdef CLIPFIN_QA
     bool qaToneInBuffer=false;
 #endif
@@ -332,7 +361,7 @@ struct Sound {
     Job* state=nullptr;
     bool metering=false;
     ~Sound(){if(client)client->Stop();}
-    void init(const wstring& id,Job& j,bool preview=false) {
+    void init(const wstring& id,Job& j,bool preview=false,UINT targetRate=0,bool describeOutput=false) {
         state=&j;metering=preview;
         if(id==L"asio"){
             studio=std::make_unique<Scarlett>();studio->init();hz=studio->hz;return;
@@ -341,12 +370,21 @@ struct Sound {
         check(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&devices)),L"Audio devices");
         if(id.empty())check(devices->GetDefaultAudioEndpoint(eRender,eConsole,&dev),L"No default playback device.");
         else check(devices->GetDevice(id.c_str()+1,&dev),L"Audio device unavailable. Choose another.");
+        if(describeOutput){
+            ComPtr<IPropertyStore> props;
+            PROPVARIANT name{};
+            if(SUCCEEDED(dev->OpenPropertyStore(STGM_READ,&props))&&
+               SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName,&name))&&name.vt==VT_LPWSTR)
+                j.playbackName=name.pwszVal;
+            PropVariantClear(&name);
+        }
         check(dev->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&client),L"Audio device");
         WAVEFORMATEX* mix=nullptr;
         if(SUCCEEDED(client->GetMixFormat(&mix))){
             if(mix->nSamplesPerSec==44100)hz=44100;
             CoTaskMemFree(mix);
         }
+        if(targetRate)hz=targetRate;
         WAVEFORMATEX wave{WAVE_FORMAT_PCM,2,hz,hz*4,4,16,0};
         DWORD flags=AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         if(id.empty()||id[0]=='r')flags|=AUDCLNT_STREAMFLAGS_LOOPBACK;
@@ -417,6 +455,8 @@ struct Sound {
         fill(m,finish?goal:goal-hz/10);
     }
 };
+
+#include "replay_mix.h"
 
 struct Encoder {
     static constexpr int ring=5;
@@ -571,6 +611,18 @@ struct Runtime {
 #include "replay_writer.h"
 
 void record(const Spec& s, Job& job, const wstring& part) {
+#ifdef CLIPFIN_QA
+    if(!s.synthetic)
+#endif
+    if(s.gameMix&&(!s.game||!s.gamePid))throw wstring(L"Game window unavailable.");
+    auto inFront=[&]{
+        if(!s.game||gameWindow::focused(s))return true;
+        job.focusLost=true;job.cancel=true;job.replay.freeze(false);
+        return false;
+    };
+    if(!inFront()||job.cancel)return;
+    if(s.gameMix&&(!s.audio||(!s.audioId.empty()&&s.audioId.front()!=L'r')))
+        throw wstring(L"Replay needs a playback device.");
     Runtime runtime(s.audioId==L"asio");
     Desktop desktop; desktop.init(s);
     if(s.replaySeconds){
@@ -578,22 +630,28 @@ void record(const Spec& s, Job& job, const wstring& part) {
         ComPtr<IDXGIDevice> dxgi;
         if(SUCCEEDED(desktop.device.As(&dxgi)))dxgi->SetGPUThreadPriority(-1);
     }
+    if(s.game&&(job.cancel||!inFront()))return;
     Encoder enc; enc.init(desktop.device.Get(),s);
     Sound sound;
+    std::unique_ptr<ReplayMix> mix;
+    if(s.gameMix)mix=std::make_unique<ReplayMix>();
 #ifdef CLIPFIN_QA
     if(s.synthetic)sound.state=&job;else
 #endif
-    if(s.audio)sound.init(s.audioId,job);
+    if(s.audio)sound.init(s.audioId,job,false,0,s.gameMix);
     Movie movie;
-    ReplayBuffer rolling(s,job.replay,enc.header,enc.rate,sound.hz);
-    if(s.replaySeconds){movie.rolling=&rolling;movie.audio=1;}
+    if(s.replaySeconds){
+        job.replay.configure(s,enc.header,enc.rate,sound.hz);
+        movie.rolling=&job.replay;movie.audio=1;
+    }
     else movie.open(s,part,enc.header,enc.rate,sound.hz);
     Handle timer; timer.h=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS);
     if(!timer.h)timer.h=CreateWaitableTimerW(nullptr,FALSE,nullptr);
     auto freq=frequency();
-    for(int i=0;i<24&&!job.cancel&&!desktop.last;i++)desktop.acquire(100);
+    for(int i=0;i<(s.game?120:24)&&!job.cancel&&!desktop.last&&inFront();i++)desktop.acquire(100);
+    if(!inFront())return;
     if(job.cancel&&s.replaySeconds)return;
-    if(!desktop.last)throw wstring(L"No picture received. Check that the display is awake.");
+    if(!desktop.last)throw wstring(s.game?L"No game frames received.":L"No picture received. Check that the display is awake.");
 #ifdef CLIPFIN_QA
     if(!s.synthetic)
 #endif
@@ -609,29 +667,36 @@ void record(const Spec& s, Job& job, const wstring& part) {
                 if(timer.h&&SetWaitableTimer(timer.h,&due,0,nullptr,nullptr,FALSE))WaitForSingleObject(timer.h,25);
                 else Sleep(DWORD(delay*1000/freq));
             }
-            if(job.cancel && frame)break;
+            if((job.cancel&&(s.replaySeconds||frame))||!inFront())break;
             auto now=(qpc()-t0)*s.fps/freq;
             // Never slow down the clip if the GPU is overloaded.
             if(now>frame+3){ job.missed+=now-frame; frame=now; }
             if(!frame||desktop.acquire(1))job.changes++;
+            if(s.game&&(job.cancel||!inFront()))break;
             enc.submit(desktop,frame);
             ++frame; ++job.count;
             enc.drain(movie,false);
-            if(s.audio)sound.poll(movie,frame*units/s.fps,false);
-            if(s.replaySeconds)rolling.tick();
-            else if(frame%s.fps==0&&!hasSpace(part,256ull*1024*1024)) {
+            if(s.game&&(job.cancel||!inFront()))break;
+            if(mix)mix->poll(movie,s,job,sound,frame*units/s.fps,false);
+            else if(s.audio)sound.poll(movie,frame*units/s.fps,false);
+            if(!s.replaySeconds&&frame%s.fps==0&&!hasSpace(part,256ull*1024*1024)) {
                 job.warning=L"Stopped early to leave space for saving.";break;
             }
         }while(!job.cancel);
-    } catch(const wstring& err) {job.warning=err;}
+    } catch(const wstring& err) {job.warning=err;if(s.game)job.replay.freeze(false);}
+    // Cut off all live inputs before waiting for the encoder or disk.
+    if(s.replaySeconds){
+        if(desktop.game)desktop.game->close();
+        if(sound.client)sound.client->Stop();
+        if(mix&&mix->voice&&mix->voice->client)mix->voice->client->Stop();
+        job.micLive=false;
+    }
     try {
         enc.drain(movie,true);
-        if(s.audio)sound.poll(movie,frame*units/s.fps,true);
+        if(mix)mix->poll(movie,s,job,sound,frame*units/s.fps,true);
+        else if(s.audio)sound.poll(movie,frame*units/s.fps,true);
     }catch(const wstring& err){job.warning=err;}
-    if(s.replaySeconds){
-        rolling.tick(true);
-        return;
-    }
+    if(s.replaySeconds)return;
     check(movie.out->Finalize(),L"Saving recording");
     if(!enc.received)throw job.warning.empty()?wstring(L"No video frames were saved."):job.warning;
     if(s.audio&&!job.signal&&frame>s.fps*3&&job.warning.empty())job.warning=L"No audio signal detected. Play sound and check the meter or switch sources.";
@@ -639,7 +704,53 @@ void record(const Spec& s, Job& job, const wstring& part) {
 }
 } // namespace
 
+bool ReplayControl::request(bool retry){
+    if(saving.exchange(true))return false;
+    if(writer.joinable())writer.join();
+    std::shared_ptr<ReplaySnapshot> clip;
+    try{
+        // Pin the eligible packets at F8, never during a later encoder drain.
+        // Only references are copied. The writer crops audio to the last frame.
+        {
+            std::lock_guard guard(lock);
+            if(retry)clip=std::move(failed);
+            else if(!video.empty()){
+                clip=std::make_shared<ReplaySnapshot>();
+                clip->settings=settings;clip->header=header;clip->rate=rate;clip->hz=hz;
+                clip->video.assign(video.begin(),video.end());
+                for(auto& p:audio){
+                    if(p->start>=video.back()->end)break;
+                    clip->audio.push_back(p);
+                }
+                clip->version=version.load();
+                clip->bytes=used;
+                failed.reset();
+            }
+        }
+        if(!clip){saving=false;return false;}
+        writer=std::thread([this,clip]{
+            SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+            ReplayResult r;
+            try {writeReplay(*clip,r);}
+            catch(const wstring& err){r.problem=err;}
+            catch(...){r.problem=L"Couldn’t write replay.";}
+            std::lock_guard guard(lock);
+            if(!r.path.empty())savedVersion=clip->version;
+            else failed=clip;
+            results.push_back(std::move(r));
+            saving=false;
+        });
+        return true;
+    }catch(...){
+        std::lock_guard guard(lock);
+        if(retry)failed=clip;
+        saving=false;
+        return false;
+    }
+}
+
 void capture(const Spec& s,Job& job) {
+    struct Closed {Job& job; ~Closed(){job.micLive=false;job.sourcesClosed=true;}} closed{job};
     if(s.replaySeconds){
         try {record(s,job,{});}
         catch(const wstring& err){job.error=err;}

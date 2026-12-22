@@ -2,6 +2,7 @@
 #include "files.h"
 #include "paint.h"
 #include "feedback.h"
+#include "game_rules.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -14,16 +15,16 @@ constexpr int W=404,H=704;
 constexpr auto className=L"Clipfin.Flyout.1";
 constexpr UINT notifyMsg=WM_APP+1, showMsg=WM_APP+2, finishMsg=WM_APP+3,frameMsg=WM_APP+4;
 enum Action {none,folderBtn,settingsBtn,monA,monB,resBtn,fps60,fps120,audioBtn,startBtn,prevBtn,nextBtn,
-    playA,copyA,shareA,playB,copyB,shareB,backBtn,prepareBtn,limitBtn,keepFirst,keepLast,showFile,exitBtn,moreMon,permanentBtn,tempBtn,keepA,keepB,sourceBtn,testBtn,cutsBtn,resetBtn,inHandle,outHandle,rangeBtn,partsBtn,toggleReplay,replay30,replay60,saveReplayBtn,nudge0=70,dest0=50};
+    playA,copyA,shareA,playB,copyB,shareB,backBtn,prepareBtn,limitBtn,keepFirst,keepLast,showFile,exitBtn,moreMon,permanentBtn,tempBtn,keepA,keepB,sourceBtn,testBtn,cutsBtn,resetBtn,inHandle,outHandle,rangeBtn,partsBtn,toggleReplay,replay30,replay60,saveReplayBtn,resumeBtn,discardBtn,autoBtn,nudge0=70,dest0=50};
 struct Hit {int id,x,y,w,h;};
 enum Operation {idle,recording,encoding,keeping};
 
 struct App {
     HINSTANCE instance{}; HWND window{},edit{},badge{}; HFONT editFont{};
     HICON icon{},live{};
-    UINT restart{}; bool trayAdded=false,hotkey=false,panelKey=false,badgeOn=true;
+    UINT restart{}; bool trayAdded=false,panelKey=false,badgeOn=true;
     float scale=1, badgeScale=1;
-    wstring shortcut=L"Ctrl + Alt + R",folder,notice,selected;
+    wstring folder,notice,selected;
     bool trouble=false;
     int selectedIndex=0, sizeKey=0, fps=60;
     bool audio=false,temporary=false,pruneFailed=false;
@@ -115,7 +116,7 @@ struct App {
         updateSizes();
     }
     void choose(int index) {
-        if(index<0||index>=int(screens.size()))return;
+        if(replay||op!=idle||index<0||index>=int(screens.size()))return;
         selectedIndex=index; selected=screens[index].key;
         writePref(L"Display",selected);updateSizes();note(L"");
     }
@@ -167,17 +168,32 @@ struct App {
         d.monitor(left+88.f,131,screen.width<screen.height,i==0);
         d.text(screen.name,left+6.f,164,164,24,14,bright,true,1);
         d.text(fmt(L"%d × %d  ·  %d Hz",screen.width,screen.height,screen.hz),left+3.f,187,170,21,12.5f,muted,false,1);
-        button(id,left,93,176,124,op==idle);
+        button(id,left,93,176,124,op==idle&&!replay);
     }
     void drawHome(Draw& d) {
         headline(d);
         bool ready=op==idle&&!replay;
+        if(ready){
+            d.box(142,17,128,30,9,fill(autoBtn),edge);
+            d.text(autoEnabled?L"Auto Replay · On":L"Auto Replay · Off",142,17,128,30,13,autoEnabled?success:muted,true,1);
+            button(autoBtn,142,17,128,30);
+        }
+        if(automatic){
+            d.text(L"Game window only",20,57,350,28,15,bright,true);
+            d.box(20,93,364,124,13,card,edge);
+            d.text(game.name,35,104,330,30,17,bright,true);
+            d.text(playbackLabel(),35,137,330,23,14,muted);
+            d.text(replay->micLive?L"MIC · "+micLabel:replay->micFailed?L"Mic unavailable":phase==paused?L"All audio paused":L"Mic off",35,162,330,23,13,muted);
+            const auto state=ending()?liveState():liveState()+L"  ·  "+saveKeyName();
+            d.text(state,35,186,330,24,13,ending()?muted:phase==active?success:0xffcf86,true);
+        }else{
         d.text(L"Display",20,57,170,28,15,bright,true);
         if(screens.size()>2) {
             d.text(L"All displays  ▾",200,57,184,28,13,accent,true,2);button(moreMon,241,57,143,28,ready);
         }else if(!screens.empty())d.text(screens[selectedIndex].primary?L"Main display selected":L"Secondary display selected",153,57,231,28,13,muted,false,2);
         displayTile(d,0);displayTile(d,1);
         if(screens.empty())d.text(L"Connect a display to record.",20,93,364,124,15,muted,false,1);
+        }
         d.text(L"Resolution",20,228,180,24,14,muted,true);
         d.text(L"Frame rate",214,228,160,24,14,muted,true);
         d.box(20,258,182,40,10,fill(resBtn),edge);
@@ -194,7 +210,10 @@ struct App {
             d.text(to_wstring(rate)+L" FPS",float(x),261,82,34,14,fps==rate?bright:muted,true,1);
             button(act,x,258,82,40,ready);
         }
-        audioRow(d,ready);
+        if(automatic){
+            d.text(L"Auto Replay",20,304,170,41,14,bright,true);
+            d.text(ending()?L"Off":phase==paused?L"Paused":L"Stereo playback",180,304,204,41,14,muted,true,2);
+        }else audioRow(d,ready);
         d.box(20,349,364,38,10,card,edge);
         for(int i=0;i<2;i++){
             int x=23+i*179;
@@ -216,7 +235,7 @@ struct App {
             d.text(liveNow?(stopping?L"Saving…":(job->started?L"Stop recording":L"Starting…")):L"Start recording",
                 66,354,194,51,17,liveNow?bright:dark,true);
             if(liveNow)d.text(elapsed(),232,354,128,51,18,accent,true,2);
-            else if(hotkey)d.text(shortcut,226,354,138,51,13,0x552b25,true,2);
+            else if(ready)d.text(L"F5",226,354,138,51,13,0x552b25,true,2);
             button(startBtn,20,354,364,51,(liveNow&&!stopping)||ready);
         }
         d.line(20,425,384,425,edge,1);
@@ -238,7 +257,8 @@ struct App {
         for(int i=0;i<2&&page+i<clips.size();++i)drawClip(d,i);
         if(!notice.empty())d.text(notice,14,578,376,23,12.5f,trouble?red:success,true,1);
         else if(replay)replayFooter(d);
-        else if(liveNow)d.text(L"Recording display "+to_wstring(screens[selectedIndex].number)+L"   ·   "+shortcut+L" to stop",12,578,380,23,13,accent,true,1);
+        else if(liveNow)d.text(L"Recording display "+to_wstring(screens[selectedIndex].number)+(stopKey?L"   ·   F10 to stop":L"   ·   Stop in tray"),12,578,380,23,13,accent,true,1);
+        else if(autoEnabled)d.text(reason.empty()?L"Auto Replay ready  ·  Waiting for game":L"Replay off  ·  "+reason,14,578,376,23,12.5f,muted,true,1);
         else if(pruneFailed)d.text(L"Close the oldest clip so Clipfin can remove it.",12,578,380,23,12,accent,false,1);
         else if(temporary)d.text(L"Only the 10 newest temporary recordings are kept.",12,578,380,23,12.5f,accent,false,1);
         else if(!screens.empty()&&screens[selectedIndex].hz+1<fps)d.text(L"Distinct frames are limited by this display’s refresh rate.",12,578,380,23,12,accent,false,1);
@@ -380,16 +400,18 @@ struct App {
 
 
     void tray(bool add=false){
+#ifdef CLIPFIN_PREVIEW
+        if(isolated)return;
+#endif
         NOTIFYICONDATAW n{sizeof(n)};n.hWnd=window;n.uID=1;n.uCallbackMessage=notifyMsg;
         n.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_SHOWTIP;
         n.hIcon=trayIcon();
         wstring tip=L"Clipfin";
         if(op==recording)tip+=L"   •   Recording "+elapsed();
         else if(op==encoding)tip+=fmt(L"   •   Preparing %d%%",job->progress.load());
-        if(replay){
-            tip+=fmt(L"\nReplay · %d s · %s",seconds,bound?labels[replayKey]:L"Use tray");
-        }
-        else if(hotkey)tip+=L"\n"+shortcut+(op==recording?L" to stop":L" to record");
+        tip+=replayTip();
+        if(op==recording&&stopKey)tip+=L"\nF10 to stop";
+        else if(!replay&&panelKey)tip+=L"\nF6 opens Clipfin";
         if(flashStart)tip+=L"\n"+flashLabel;
         wcsncpy_s(n.szTip,tip.c_str(),_TRUNCATE);
         if(Shell_NotifyIconW(add?NIM_ADD:NIM_MODIFY,&n)){
@@ -427,7 +449,7 @@ struct App {
     void toggle(){if(IsWindowVisible(window))hide();else show();}
     void indicator(){
         syncLight();
-        if(op!=recording||overlayMode!=2||!timerOK||!job->started||stopping){ShowWindow(badge,SW_HIDE);return;}
+        if(!showingTimer()){ShowWindow(badge,SW_HIDE);return;}
         if(!IsWindowVisible(badge)){
             auto r=screens[selectedIndex].rect;
             badgeScale=monitorScale(MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST));
@@ -462,11 +484,15 @@ struct App {
         }catch(...){
             op=idle;job.reset();show();note(L"Couldn’t start the task.",true);return;
         }
+        if(op==recording){
+            stopKey=bind(4,VK_F10);
+            if(!stopKey)status(L"F10 busy",L"Stop recording from the tray");
+        }
         SetTimer(window,1,250,nullptr);if(audio&&op==recording)SetTimer(window,6,80,nullptr);tray();invalidate();
     }
     void recordToggle() {
         if(busy)return;
-        if(replay){note(L"Switch off replay to start a manual recording.");return;}
+        if(replay){status(liveState(),L"Stop replay before recording");return;}
         if(op==recording){stop();return;}
         if(op!=idle){show();note(L"Finish the current task before recording.",true);return;}
         refreshDisplays();
@@ -499,6 +525,7 @@ struct App {
         if(!worker.joinable())return;
         worker.join();KillTimer(window,1);KillTimer(window,6);meterL=meterR=0;
         auto finished=op;op=idle;stopping=false;
+        if(finished==recording)releaseKey(4,stopKey);
         auto result=job->result;auto err=job->error;auto warning=job->warning;
         bool successFile=!result.empty()&&lengthOf(result)>0;
         if(!job->outputs.empty()&&chosen.group){
@@ -564,8 +591,8 @@ struct App {
         };
         auto sep=[&]{AppendMenuW(m,MF_SEPARATOR,0,nullptr);};
         if(fromTray){
-            add(1,L"Open Clipfin"+(panelKey?wstring(L"\tCtrl+Alt+F9"):wstring()));
-            add(2,(op==recording?L"Stop and save":L"Start recording")+(hotkey?L"\t"+shortcut:wstring()),!replay&&(op==recording||op==idle));sep();
+            add(1,L"Open Clipfin"+(panelKey?wstring(L"\tF6"):wstring()));
+            add(2,(op==recording?L"Stop and save":L"Start recording")+(op==recording&&stopKey?wstring(L"\tF10"):wstring()),!replay&&(op==recording||op==idle));sep();
         }
         add(3,L"Permanent recordings");add(4,L"Temporary recordings");add(5,L"Change permanent folder…",op==idle);
         sep();replayMenu(m);sep();
@@ -589,11 +616,13 @@ struct App {
         }
         default:handleReplayMenu(cmd);break;
         case 7:if(!changeLogin())report(L"Couldn’t change the Windows startup setting.");break;
-        case 8:report((hotkey?shortcut+L" starts or stops a recording.":wstring(L"The record hotkey is in use. Use the tray icon."))+
-            (panelKey?L"\nCtrl + Alt + F9 opens or hides Clipfin.":L"")+
+        case 8:report(wstring(L"F8 saves a replay. F7 is a backup. F9 pauses or saves and resumes. F10 stops replay or a recording.")+
+            L"\nDiscard & Resume is in the panel. F5 starts manual recording only with this panel in front. Check the tray for available keys."+
+            (panelKey?L"\nF6 opens or hides Clipfin.":L"")+
             L"\n\nClick a clip to play it. Drag it to attach it, or use Copy and paste with Ctrl + V. Share prepares a file locally. Upload and paste support varies by app."
             L"\n\nTemporary keeps the newest 10 temporary recordings. Older ones and their temporary copies are deleted automatically. Keep moves that file to your permanent folder."
-            L"\n\nInstant replay keeps the selected screen and audio in memory. Save with the replay shortcut. Replays go to Temporary. Switching replay off clears unsaved footage.\n\nThe timer stops recording when clicked. Choose the same playback device as your DAW or use Scarlett loopback for FL Studio. Test checks levels for 20 seconds. Windows recording inputs can include a microphone."
+            L"\n\nAuto Replay captures recognized game windows, playback and the optional mic. Switching apps pauses capture. Display replay captures the selected display."
+            L"\n\nThe timer stops recording when clicked. Choose the same playback device as your DAW or use Scarlett loopback for FL Studio. Test checks levels for 20 seconds. Windows recording inputs can include a microphone."
             L"\n\nPermanent folder\n"+folder,false);break;
         case 9:requestQuit();break;
         }
@@ -627,12 +656,15 @@ struct App {
         }
         switch(id){
         case settingsBtn:menu(false);break;
+        case autoBtn:gameCommand(popup(gamePreferences(),142,48));break;
         case folderBtn:openFolder((temporary||replay)?area:folder);break;
         case toggleReplay:replayToggle();break;
         case replay30:case replay60:
             if(!replay){seconds=id==replay60?60:30;writePref(L"ReplaySeconds",to_wstring(seconds));}
             break;
         case saveReplayBtn:saveReplay();break;
+        case resumeBtn:if(phase==retryOnly)saveReplay();else resumeReplay(false);break;
+        case discardBtn:if(phase==retryOnly)endReplay();else resumeReplay(true);break;
         case monA:case monB:choose(tile(id-monA));break;
         case moreMon:{
             auto m=CreatePopupMenu();
@@ -678,6 +710,13 @@ struct App {
         invalidate();
     }
     bool key(int keycode) {
+        // A game or a background app must never start a recording with F5.
+        if(keycode==VK_F5&&!replay&&op==idle&&!sharing&&!busy&&
+           IsWindowVisible(window)&&GetForegroundWindow()==window&&GetFocus()==window&&
+           !((GetKeyState(VK_CONTROL)|GetKeyState(VK_SHIFT)|GetKeyState(VK_MENU)|
+              GetKeyState(VK_LWIN)|GetKeyState(VK_RWIN))&0x8000)){
+            recordToggle();return true;
+        }
         if(keycode==VK_ESCAPE){if(sharing&&op==idle)action(backBtn);else hide();return true;}
         if(keycode==VK_TAB && !hits.empty()){
             int count=int(hits.size());int i=0;
@@ -716,9 +755,9 @@ struct App {
             hide();
         }return 0;
         case WM_DISPLAYCHANGE:
-            if(replay)endReplay();
+            if(replay){if(automatic)pauseReplay(L"Display changed");else endReplay();}
             if(op==recording)stop();else{refreshDisplays();if(IsWindowVisible(window))locate();invalidate();}return 0;
-        case WM_HOTKEY:if(w==1)recordToggle();else if(w==2)toggle();else if(w==3)saveReplay();return 0;
+        case WM_HOTKEY:dispatchHotkey(w,l);return 0;
         case showMsg:show();return 0;
         case finishMsg:completed();return 0;
         case replayDone:replayFinished();return 0;
@@ -734,8 +773,9 @@ struct App {
             }
             return 0;
         case WM_TIMER:
+            if(w==9)watchGames();
             if(w==7)replayTick();
-            if(w==8)syncLight();
+            if(w==8||w==10)syncLight();
             if(w==4)meterTick();
             if(w==5){KillTimer(window,5);loadFrame();}
             if(w==6&&job&&op==recording)readLevels(job.get());
@@ -776,7 +816,7 @@ struct App {
         case WM_QUERYENDSESSION:endReplay();stop();return TRUE;
         case WM_ENDSESSION:if(w)requestQuit();return 0;
         case WM_DESTROY:
-            destroyTray();UnregisterHotKey(window,3);UnregisterHotKey(window,1);UnregisterHotKey(window,2);PostQuitMessage(0);return 0;
+            destroyTray();replayKeys(false);releaseKey(2,panelKey);PostQuitMessage(0);return 0;
         }
         return DefWindowProcW(h,msg,w,l);
     }
@@ -806,14 +846,15 @@ struct App {
         DWORD ex=WS_EX_TOPMOST|WS_EX_TOOLWINDOW;
         window=CreateWindowExW(ex,className,L"Clipfin",WS_POPUP|WS_CLIPCHILDREN,0,0,W,H,nullptr,nullptr,mod,this);
         if(!window)return false;
-        badge=CreateWindowExW(ex|WS_EX_NOACTIVATE,className,L"Clipfin timer",WS_POPUP,0,0,108,32,nullptr,nullptr,mod,this);
+        badge=CreateWindowExW(ex|WS_EX_NOACTIVATE|WS_EX_LAYERED,className,L"Clipfin timer",WS_POPUP,0,0,108,32,nullptr,nullptr,mod,this);
+        setOpacity(badge,badgeAlpha,255);
         corners(window);timerOK=corners(badge);
         wc.style=0;wc.lpszClassName=L"Clipfin.ReplayLight";
         if(RegisterClassExW(&wc)){
             light=CreateWindowExW(ex|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT,wc.lpszClassName,
                 L"Clipfin light",WS_POPUP,0,0,10,10,nullptr,nullptr,mod,this);
             if(light){
-                SetLayeredWindowAttributes(light,0,202,LWA_ALPHA);
+                setOpacity(light,lightAlpha,242);
                 DWORD affinity=0;
                 lightOK=SetWindowDisplayAffinity(light,WDA_EXCLUDEFROMCAPTURE)&&
                     GetWindowDisplayAffinity(light,&affinity)&&affinity==WDA_EXCLUDEFROMCAPTURE;
@@ -825,13 +866,8 @@ struct App {
     }
     void start(bool hidden){
         initPrefs();restart=RegisterWindowMessageW(L"TaskbarCreated");
-        hotkey=RegisterHotKey(window,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'R')!=FALSE;
-        if(!hotkey){
-            hotkey=RegisterHotKey(window,1,MOD_CONTROL|MOD_SHIFT|MOD_NOREPEAT,VK_F9)!=FALSE;
-            shortcut=hotkey?L"Ctrl + Shift + F9":L"Tray icon";
-        }
-        panelKey=RegisterHotKey(window,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_F9)!=FALSE;
-        tray(true);
+        panelKey=bind(2,VK_F6);
+        autoTimer();tray(true);
         ShowWindow(window,SW_HIDE);
         if(!hidden||!trayAdded)show();
         MSG msg{};
@@ -847,6 +883,7 @@ struct App {
 }
 #ifdef CLIPFIN_PREVIEW
 #include "preview.h"
+#include "session_tests.h"
 #endif
 int WINAPI wWinMain(HINSTANCE mod,HINSTANCE,PWSTR args,int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -860,20 +897,22 @@ int WINAPI wWinMain(HINSTANCE mod,HINSTANCE,PWSTR args,int) {
         return 0;
     }
 #endif
+    int result=0;
     OleInitialize(nullptr);
     GdiplusStartupInput input;ULONG_PTR token{};GdiplusStartup(&token,&input,nullptr);
     {
         App app;
         if(app.init(mod)){
 #ifdef CLIPFIN_PREVIEW
-            if(wstring(args)==L"--lights-only")previewLights(app);
+            if(wstring(args)==L"--session-tests")result=sessionTests(app);
+            else if(wstring(args)==L"--lights-only")result=previewLights(app);
             else previewApp(app);
 #else
             app.start(wstring(args)==L"--tray");
 #endif
         }else MessageBoxW(nullptr,L"Couldn’t create the Clipfin panel.",L"Clipfin",MB_OK|MB_ICONERROR);
     }
-    GdiplusShutdown(token);OleUninitialize();return 0;
+    GdiplusShutdown(token);OleUninitialize();return result;
 }
 
 

@@ -45,43 +45,29 @@ struct Spec {
     wstring path;
     wstring audioId;
     int replaySeconds=0;
+    HWND game{};
+    DWORD gamePid{};
+    wstring micId;
+    bool gameMix=false;
 #ifdef CLIPFIN_QA
     bool synthetic=false;
+    unsigned writerDelay=0;
 #endif
 };
 struct ReplayResult {
     wstring path, problem;
     int seconds=0;
 };
-struct ReplayControl {
-    // Only one snapshot at a time. The encoder never waits for MP4 output.
-    std::atomic<bool> saving{},requested{};
-    std::atomic<int> bufferedMs{};
-    std::atomic<size_t> bytes{};
-    std::mutex lock;
-    vector<ReplayResult> results;
-    bool request(){
-        if(saving.exchange(true))return false;
-        requested=true;return true;
-    }
-    void complete(ReplayResult result){
-        std::lock_guard guard(lock);
-        results.push_back(std::move(result));
-        saving=false;
-    }
-    vector<ReplayResult> take(){
-        std::lock_guard guard(lock);
-        vector<ReplayResult> out;out.swap(results);return out;
-    }
-};
+#include "replay.h"
 struct Job {
+    std::atomic_bool focusLost{},micWanted{},micLive{},micFailed{},sourcesClosed{};
     ReplayControl replay;
     std::atomic_bool cancel{}, started{};
     std::atomic<ULONGLONG> startTime{};
     std::atomic<int> progress{},left{},right{},rate{};
     std::atomic<bool> signal{};
     std::atomic<i64> count{}, missed{}, changes{};
-    wstring error, warning, result;
+    wstring error, warning, result, playbackName;
     int shorter=0;
     std::atomic<int> part{},parts{};
     vector<wstring> outputs;

@@ -6,6 +6,8 @@
 #pragma comment(lib,"d3dcompiler.lib")
 using Microsoft::WRL::ComPtr;
 #include "fixture.h"
+#include "feedback.h"
+#include "game_rules.h"
 void run(Spec s,int duration,Job& j) {
     RECT r=s.monitor.rect; int width=r.right-r.left, height=r.bottom-r.top;
     auto win=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"STATIC",L"Clipfin calibration",WS_POPUP,
@@ -46,6 +48,19 @@ void run(Spec s,int duration,Job& j) {
     wprintf(L"source=%d frames=%lld skipped=%lld presents=%lld\n",i,j.count.load(),j.missed.load(),j.changes.load());
 }
 int wmain(int argc,wchar_t** argv) {
+    if(argc==2 && wstring(argv[1])==L"--offline"){
+        using namespace gameRules;
+        if(!recognized(L"cs2.exe",L"") || recognized(L"editor.exe",L"unitywndclass") ||
+           recognized(L"browser.exe",L"") || !recorderName(L"OBS64.exe") ||
+           recorderName(L"clipfin.exe"))return 1;
+        for(bool ok:{true,false}){
+            auto& cue=clipSound::wave(ok);
+            if(cue.size()!=18764 || memcmp(cue.data(),"RIFF",4) || memcmp(cue.data()+8,"WAVE",4))return 1;
+        }
+        if(clipSound::wave(true)==clipSound::wave(false))return 1;
+        puts("Game recognition, recorder detection and save cues passed.");
+        return 0;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     auto ds=displays();
     for(auto& d:ds)wprintf(L"%d %ls %ls %dx%d %d Hz HDR %d white %f\n",d.number,d.device.c_str(),d.name.c_str(),d.width,d.height,d.hz,d.hdr,d.white);

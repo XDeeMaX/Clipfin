@@ -1,0 +1,94 @@
+name: Prepare Clipfin release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version from app.rc (for example 1.2.2)
+        required: true
+        type: string
+      sign:
+        description: Request SignPath signing (requires approved project)
+        type: boolean
+        default: false
+
+concurrency: clipfin-release
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    if: github.repository == 'XDeeMaX/Clipfin' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version }}
+      SIGN: ${{ inputs.sign }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check version and signing configuration
+        env:
+          ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_POLICY_SLUG }}
+        run: |
+          if ($env:VERSION -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Use major.minor.patch' }
+          $tag = "v$env:VERSION"
+          if (git tag --list $tag) { throw 'This tag already exists' }
+          if ($env:SIGN -eq 'true' -and (!$env:ORG -or !$env:PROJECT -or !$env:POLICY)) {
+            throw 'Complete SignPath setup before requesting signing'
+          }
+          if ($env:ORG -and $env:SIGN -ne 'true') { throw 'Signing is configured. Select signing to continue.' }
+
+      - name: Build and check Windows binaries
+        run: |
+          foreach ($target in 'test', 'preview', 'release') {
+            .\build.cmd $target
+            if ($LASTEXITCODE) { throw "Build failed for $target" }
+          }
+          .\build\test.exe --offline
+          if ($LASTEXITCODE) { throw 'Offline tests failed' }
+          .\.github\scripts\check.ps1 build/Clipfin.exe
+          if (git status --porcelain --untracked-files=no) { throw 'Tracked files changed during build' }
+
+      - name: Upload only the release executable
+        if: inputs.sign
+        id: binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/Clipfin.exe
+          name: clipfin-unsigned-${{ github.run_attempt }}
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Request signing and wait for approval
+        if: inputs.sign
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.binary.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed
+
+      - name: Verify and package release
+        run: |
+          $exe = if ($env:SIGN -eq 'true') { 'signed/Clipfin.exe' } else { 'build/Clipfin.exe' }
+          .\.github\scripts\check.ps1 $exe -Final
+          python .github/scripts/package.py $exe
+          if ($LASTEXITCODE) { throw 'Package verification failed' }
+
+      - name: Create unpublished draft for owner review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @(Get-ChildItem dist -File | ForEach-Object FullName)
+          if ($assets.Count -ne 5) { throw 'Unexpected release assets' }
+          gh release create "v$env:VERSION" @assets --draft --target "$env:GITHUB_SHA" --title "Clipfin $env:VERSION for Windows x64" --notes-file build/notes.md

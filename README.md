@@ -4,7 +4,7 @@ A native Windows tray recorder. Press **F8** to save the last 30 or 60 seconds o
 
 **[Download Clipfin for Windows x64](https://github.com/XDeeMaX/Clipfin/releases/latest/download/Clipfin.exe)** · [Portable ZIP with guide and licenses](https://github.com/XDeeMaX/Clipfin/releases/latest/download/Clipfin-Windows-x64.zip) · [Releases and checksums](https://github.com/XDeeMaX/Clipfin/releases/latest)
 
-Requires Windows 11 x64 and an NVIDIA GPU with H.264 NVENC support and a compatible driver. The download is unsigned. No installer, FFmpeg, Python, or account is required.
+Requires Windows 11 x64 and an NVIDIA GPU with H.264 NVENC support and a compatible driver. Version 1.2.1 is unsigned. No installer, FFmpeg, Python, or account is required. See the [Code signing policy](#code-signing-policy).
 
 | Choose a display | Set a size limit | Trim or split |
 |:---:|:---:|:---:|
@@ -66,6 +66,18 @@ Discard & Resume stays in the panel and tray. No single key silently discards a 
 - **Stay local.** Clipfin never uploads your files. Attachment support depends on the receiving app. Windows recording inputs can include a microphone, and system audio can include other apps and notifications.
 
 For a walkthrough, [download the illustrated offline guide](https://github.com/XDeeMaX/Clipfin/releases/latest/download/Clipfin-Quick-Guide.html).
+
+## Code signing policy
+
+Clipfin is seeking free signing through the [SignPath Foundation](https://signpath.org/). Approval is pending application and review. The following attribution applies only to future releases signed through this program.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org/).
+
+[XDeeMaX](https://github.com/XDeeMaX) is the maintainer, committer, reviewer and signing approver. The maintainer reviews outside contributions, starts each [release build](.github/RELEASING.md) manually and must approve each signing request. Check the release notes and the executable's Digital Signatures tab before relying on a signature.
+
+### Privacy policy
+
+Clipfin processes video and audio locally. It saves clips in your selected folders and keeps preferences and temporary file tracking in the Windows registry. Game and recorder detection runs locally. Clipfin has no analytics or automatic uploads. This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Apps and services you choose to share clips with have their own privacy policies.
 
 ## License
 
